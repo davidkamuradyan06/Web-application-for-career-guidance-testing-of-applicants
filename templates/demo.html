@@ -1,0 +1,4 @@
+<div class="demo-links">
+  <form method="post" action="{% url 'demo' 'student' %}">{% csrf_token %}<button class="btn light"><i class="bi bi-mortarboard"></i> Ученик</button></form>
+  <form method="post" action="{% url 'demo' 'teacher' %}">{% csrf_token %}<button class="btn violet"><i class="bi bi-person-workspace"></i> Преподаватель</button></form>
+</div>

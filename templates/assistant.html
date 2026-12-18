@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% block title %}ИИ-ассистент{% endblock %}
+{% block content %}
+<section class="narrow">
+  <div class="panel chat">
+    <span class="icon"><i class="bi bi-stars"></i></span>
+    <h1>ИИ-ассистент</h1><p>Здесь можно будет задать GigaChat вопрос о СГУГиТ.</p>
+    <div class="suggestions">
+      <button>Как выбрать направление обучения?</button><button>Как подготовиться к поступлению?</button>
+    </div>
+    <form id="chat"><input maxlength="500" aria-label="Вопрос" placeholder="Введи свой вопрос…"><button class="btn primary" aria-label="Отправить"><i class="bi bi-send"></i></button></form>
+    <div class="notice" role="status">Предпросмотр интерфейса. GigaChat пока не подключён.</div>
+  </div>
+</section>
+{% endblock %}

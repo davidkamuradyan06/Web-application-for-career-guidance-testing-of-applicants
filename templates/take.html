@@ -1,0 +1,25 @@
+{% extends 'base.html' %}
+{% block title %}{{ test.title }}{% endblock %}
+{% block content %}
+<section class="narrow">
+  <a class="back" href="{% url 'student' %}"><i class="bi bi-arrow-left"></i> В кабинет</a>
+  <div class="panel quiz">
+    <h1>{{ test.title }}</h1><p>{{ test.description }}</p>
+    <div class="spread"><b>Вопрос {{ current }} из {{ total }}</b><b>{% widthratio current total 100 %}%</b></div>
+    <progress value="{{ current }}" max="{{ total }}"></progress>
+    <form method="post">{% csrf_token %}
+      <fieldset>
+      <legend>{{ question.prompt }}</legend>
+      {% for choice in question.choices.all %}
+        <label class="choice"><input type="radio" name="choice" value="{{ choice.pk }}" {% if choice.pk == selected %}checked{% endif %}>{{ choice.text }}</label>
+      {% endfor %}
+      </fieldset>
+      {% if error %}<p class="error">{{ error }}</p>{% endif %}
+      <div class="spread">
+        {% if current > 1 %}<button class="btn outline" name="previous"><i class="bi bi-arrow-left"></i> Назад</button>{% else %}<span></span>{% endif %}
+        <button class="btn primary">{% if current == total %}Завершить тест{% else %}Далее{% endif %} <i class="bi bi-arrow-right"></i></button>
+      </div>
+    </form>
+  </div>
+</section>
+{% endblock %}

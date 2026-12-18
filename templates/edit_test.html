@@ -1,0 +1,28 @@
+{% extends 'base.html' %}
+{% block title %}Управление тестом{% endblock %}
+{% block content %}
+<section class="narrow">
+  <a class="back" href="{% url 'teacher' %}"><i class="bi bi-arrow-left"></i> К списку тестов</a>
+  <div class="panel">
+    {% if locked %}<h1>{{ test.title }}</h1><p>{{ test.description }}</p>
+    <div class="notice">Чтобы сохранить результаты предыдущих прохождений, редактируйте копию теста.</div>
+    {% else %}
+      <h1>{% if test %}Редактировать тест{% else %}Новый тест{% endif %}</h1>
+      <form method="post">{% csrf_token %}{% include 'fields.html' %}<button class="btn primary">Сохранить черновик</button></form>
+    {% endif %}
+    {% if test %}<form method="post" class="buttons mt-3">{% csrf_token %}
+      <button class="btn light" name="action" value="toggle">{% if test.is_published %}Снять с публикации{% else %}Опубликовать{% endif %}</button>
+      <button class="btn outline" name="action" value="copy"><i class="bi bi-copy"></i> Создать копию</button>
+    </form>{% endif %}
+  </div>
+  {% if test %}
+  <div class="section spread"><h2>Вопросы</h2>{% if not locked %}<a class="btn primary" href="{% url 'add_question' test.pk %}">Добавить вопрос</a>{% endif %}</div>
+  <div class="panel list">
+    {% for question in test.questions.all %}
+    <div class="line"><div>{{ forloop.counter }}. {{ question.prompt }}</div>
+      {% if not locked %}<a href="{% url 'edit_question' test.pk question.pk %}">Изменить</a>{% endif %}</div>
+    {% empty %}<p>Добавьте первый вопрос и четыре варианта ответа.</p>{% endfor %}
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

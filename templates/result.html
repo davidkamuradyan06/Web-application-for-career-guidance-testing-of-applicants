@@ -1,0 +1,26 @@
+{% extends 'base.html' %}
+{% block title %}Результат тестирования{% endblock %}
+{% block content %}
+<section class="result">
+  <a class="back" href="{% url 'dashboard' %}"><i class="bi bi-arrow-left"></i> В кабинет</a>
+  <h1>Результат тестирования</h1>
+  <p>{{ result.attempt.test.title }} · {{ result.calculated_at|date:"d.m.Y" }}{% if user.role == 'teacher' %} · {{ result.attempt.student.profile|default:"Участник" }}{% endif %}</p>
+  <div class="two">
+    <div class="panel"><h2>Профиль интересов</h2>
+      {% for row in rows %}
+      <div class="score"><div class="spread"><b>{{ row.label }}</b><span>Баллы — {{ row.points }} · {{ row.percent }}%</span></div>
+        <progress value="{{ row.percent }}" max="100"></progress></div>
+      {% endfor %}
+      <small>Каждый ответ даёт один балл. Проценты показывают долю баллов по каждому направлению.</small>
+    </div>
+    <div class="panel recommendation"><span class="icon"><i class="bi bi-compass"></i></span><h2>Рекомендации</h2>
+      {% for row in leaders %}<h3>{{ row.label }}</h3><p>{{ row.tip }}</p>{% endfor %}
+    </div>
+  </div>
+  {% if certificate and user.role == 'student' %}
+  <div class="spread certificate"><div><h3>Сертификат участника</h3>{{ certificate.recipient_name }}</div>
+    <a class="btn primary" href="{% url 'download' certificate.serial %}"><i class="bi bi-download"></i> Скачать PDF</a>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

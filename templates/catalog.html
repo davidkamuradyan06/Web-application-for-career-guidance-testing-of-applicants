@@ -1,0 +1,22 @@
+<div class="trio catalog">
+  {% for test in tests %}
+  <article class="panel">
+    <span class="icon"><i class="bi bi-{% cycle 'compass' 'people' 'globe-americas' %}"></i></span>
+    <h3>{{ test.title }}</h3>
+    <p>{{ test.description }}</p>
+    <div class="spread">
+      <span class="muted">Вопросов — {{ test.size }}</span>
+      {% if user.role == 'student' %}
+      <form method="post" action="{% url 'start' test.pk %}">{% csrf_token %}
+        <button class="btn light">{% if test.pk in started %}Продолжить{% else %}Начать{% endif %} <i class="bi bi-arrow-right"></i></button>
+      </form>
+      {% elif user.is_authenticated %}<a href="{% url 'dashboard' %}">В кабинет</a>
+      {% elif demo_enabled %}
+      <form method="post" action="{% url 'demo' 'student' %}">{% csrf_token %}
+        <input type="hidden" name="test" value="{{ test.pk }}"><button class="btn light">Пройти демо <i class="bi bi-arrow-right"></i></button>
+      </form>
+      {% else %}<a class="btn light" href="{% url 'login' %}">Войти и начать</a>{% endif %}
+    </div>
+  </article>
+  {% empty %}<p>Здесь появятся опубликованные преподавателем тесты.</p>{% endfor %}
+</div>

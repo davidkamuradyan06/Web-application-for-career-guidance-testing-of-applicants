@@ -1,0 +1,35 @@
+{% extends 'base.html' %}
+{% block title %}Кабинет ученика{% endblock %}
+{% block content %}
+<section class="profile-head spread">
+  <div><span>Личный кабинет ученика</span><h1>Привет{% if user.profile %}, {{ user.profile.first_name }}{% endif %}!</h1>
+    <a href="{% url 'profile' %}"><i class="bi bi-pencil-square"></i> Редактировать профиль</a></div>
+  <div class="stats">
+    <div><strong>{{ tests|length }}</strong>Доступно тестов</div>
+    <div><strong>{{ results|length }}</strong>Пройдено</div>
+    <div><strong>{{ awards|length }}</strong>Документов</div>
+  </div>
+</section>
+{% if not user.profile %}<p class="notice">Заполни имя и фамилию в профиле перед тестированием, чтобы получить именной сертификат.</p>{% endif %}
+<section class="section"><h2>Доступные тесты</h2>{% include 'catalog.html' %}</section>
+<div class="two section">
+  <section><h2>История тестирований</h2>
+    <div class="panel list">
+    {% for result in results %}
+      <a href="{% url 'result' result.pk %}" class="line"><i class="bi bi-bar-chart"></i>
+        <div>{{ result.attempt.test.title }}<small>{{ result.calculated_at|date:"d.m.Y" }}</small></div>
+        <i class="bi bi-chevron-right"></i></a>
+    {% empty %}<p>Результаты появятся после прохождения теста.</p>{% endfor %}
+    </div>
+  </section>
+  <section><h2>Сертификаты и дипломы</h2>
+    <div class="panel list">
+    {% for award in awards %}
+      <a class="line" href="{% url 'download' award.serial %}"><i class="bi bi-award"></i>
+        <div>{{ award.result.attempt.test.title }}<small>{{ award.get_kind_display }}{% if user.is_demo and award.kind == 'diploma' %} (образец){% endif %} · PDF</small></div>
+        <i class="bi bi-download"></i></a>
+    {% empty %}<p>Здесь будут доступны твои документы.</p>{% endfor %}
+    </div>
+  </section>
+</div>
+{% endblock %}

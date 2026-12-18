@@ -1,0 +1,10 @@
+{{ form.non_field_errors }}
+{% for field in form %}
+  <div class="field">
+    {{ field.label_tag }}
+    {% if field.field.widget.input_type == 'password' %}
+      <div class="password">{{ field }}<button type="button" aria-label="Показать пароль"><i class="bi bi-eye"></i></button></div>
+    {% else %}{{ field }}{% endif %}
+    {{ field.errors }}
+  </div>
+{% endfor %}

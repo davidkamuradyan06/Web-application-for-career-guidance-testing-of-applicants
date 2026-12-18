@@ -1,0 +1,25 @@
+{% extends 'base.html' %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<section class="access panel">
+  <div class="welcome">
+    <h2>ПрофТест <span>СГУГиТ</span></h2>
+    <p>Узнай, какие профессии подходят твоим интересам.</p>
+  </div>
+  <div class="access-form">
+    <h1>{{ title }}</h1>
+    {% if mode == 'verify' %}<p>Номер заканчивается на {{ last_digits }}. Код действует 5 минут.</p>{% endif %}
+    {% if mode == 'reset' %}<p>Укажи номер ученика и задай новый пароль. Изменение вступит в силу после подтверждения кода.</p>{% endif %}
+    {% if mode != 'login' and console_sms %}<div class="notice"><i class="bi bi-terminal"></i> Локальный режим. Код появится в консоли Django. SMS на телефон не отправляется.</div>{% endif %}
+    <form method="post" novalidate>{% csrf_token %}
+      {% include 'fields.html' %}
+      {% if mode == 'login' %}<a class="forgot" href="{% url 'reset' %}">Забыли пароль?</a>{% endif %}
+      <button class="btn primary w-100">{% if mode == 'login' %}Войти{% elif mode == 'verify' %}Подтвердить{% else %}Получить код{% endif %}</button>
+      {% if mode == 'verify' %}<button name="resend" class="btn w-100" formnovalidate>Запросить новый код</button>{% endif %}
+    </form>
+    <div class="center">{% if mode == 'login' %}Нет аккаунта? <a href="{% url 'register' %}">Регистрация</a>
+      {% else %}<a href="{% url 'login' %}">Вернуться ко входу</a>{% endif %}</div>
+    {% if demo_enabled and mode == 'login' %}<div class="divider">Демо-вход</div>{% include 'demo.html' %}{% endif %}
+  </div>
+</section>
+{% endblock %}

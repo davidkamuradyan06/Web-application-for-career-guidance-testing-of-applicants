@@ -1,0 +1,54 @@
+{% load static %}
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" href="data:,">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{% block title %}Профориентация для школьников{% endblock %} · ПрофТест СГУГиТ</title>
+  <link rel="stylesheet" href="{% static 'vendor/bootstrap.min.css' %}">
+  <link rel="stylesheet" href="{% static 'vendor/bootstrap-icons.min.css' %}">
+  <link rel="stylesheet" href="{% static 'site.css' %}">
+  <script defer src="{% static 'site.js' %}"></script>
+</head>
+<body class="{% block body %}{% endblock %}">
+<header><div class="wrap top">
+  {% include 'brand.html' %}
+  <button type="button" id="menu" aria-label="Меню" aria-expanded="false" aria-controls="nav"><i class="bi bi-list"></i></button>
+  <nav id="nav">
+    <a href="{% url 'home' %}" {% if request.resolver_match.url_name == 'home' %}aria-current="page"{% endif %}>Главная</a>
+    <a href="{% url 'home' %}#how">Как это работает</a>
+    <a href="{% url 'home' %}#tests">Тесты</a>
+    <a href="{% url 'assistant' %}"><i class="bi bi-stars"></i> ИИ-ассистент</a>
+  </nav>
+  <div class="actions">
+    {% if user.is_authenticated %}
+      <a class="btn primary" href="{% url 'dashboard' %}"><i class="bi bi-person"></i> Мой кабинет</a>
+      <form action="{% url 'logout' %}" method="post">{% csrf_token %}<button class="exit" aria-label="Выйти" title="Выйти"><i class="bi bi-box-arrow-right"></i></button></form>
+    {% else %}
+      <a href="{% url 'login' %}" class="btn outline">Войти</a>
+      <a href="{% url 'register' %}" class="btn primary">Регистрация</a>
+    {% endif %}
+  </div>
+</div></header>
+{% if user.is_demo %}<div class="demo-bar"><i class="bi bi-play-circle"></i> Демо-режим · {{ user.get_role_display }}</div>{% endif %}
+<main class="wrap">
+  {% for message in messages %}<div role="status" class="alert {% if message.tags == 'error' %}alert-danger{% else %}alert-success{% endif %}">{{ message }}</div>{% endfor %}
+  {% block content %}{% endblock %}
+</main>
+<footer><div class="wrap">
+  {% include 'brand.html' %}
+  <span>Сибирский государственный университет<br>геосистем и технологий</span>
+  <a href="{% url 'home' %}#tests">Тесты</a><a href="{% url 'assistant' %}">ИИ-ассистент</a>
+  {% if demo_enabled and not user.is_authenticated %}<button data-demo>Демо-вход</button>{% endif %}
+</div></footer>
+{% if demo_enabled and not user.is_authenticated %}
+<dialog id="demo" aria-labelledby="demo-title">
+  <button class="close-dialog" aria-label="Закрыть"><i class="bi bi-x-lg"></i></button>
+  <h2 id="demo-title">Демо-вход</h2>
+  <p>Выберите роль для знакомства с платформой. Данные в этих аккаунтах общие для всех посетителей демо-режима.</p>
+  {% include 'demo.html' %}
+</dialog>
+{% endif %}
+</body>
+</html>
