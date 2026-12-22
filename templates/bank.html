@@ -25,20 +25,22 @@
       {% for item in items %}
         <article class="panel bank-item" data-title="{{ item.prompt }} {{ item.topic }}" data-scope-value="{% if item.created_by_id == user.pk %}mine {% endif %}{% if item.is_shared %}shared{% endif %}">
           <div class="bank-meta">
+            {% if item.changed %}<b class="text-danger">Изменён. Сверьте ответы.</b>{% endif %}
             {% if item.topic %}<span>{{ item.topic }}</span>{% endif %}
             {% if item.is_shared %}Общий{% if item.created_by_id == user.pk %} · Мой{% endif %}{% else %}Личный{% endif %}
           </div>
           <label class="pick">
-            {% if not archived %}<input type="checkbox" form="selection" name="questions" value="{{ item.pk }}" {% if item.pk|stringformat:"s" in selected %}checked{% endif %}>{% endif %}
+            {% if not archived %}<input type="checkbox" form="selection" name="questions" value="{{ item.selection_key }}" {% if item.selection_key in selected %}checked{% endif %}>{% endif %}
             {{ item.prompt }}
           </label>
           <div class="bank-actions">
-            <details>
+            <details {% if item.changed %}open{% endif %}>
               <summary>Варианты ответов</summary>
               <ol>{% for option in item.choices.all %}<li>{{ option.text }} <small>· {{ option.direction_label }}</small></li>{% endfor %}</ol>
             </details>
             {% if item.created_by_id == user.pk %}
             <form method="post" action="{% url 'bank_status' item.pk %}">{% csrf_token %}
+              <input type="hidden" name="revision" value="{{ item.revision }}">
               {% if archived %}<button name="action" value="restore">Восстановить</button>
               {% else %}
                 <a href="{% url 'bank_edit' item.pk %}">Изменить</a>
@@ -57,7 +59,7 @@
     {% if not archived %}
     <form method="post" class="panel selection" id="selection">{% csrf_token %}
       <h2>{% if test %}Добавить в тест{% else %}Собрать тест{% endif %}</h2>
-      {% if test %}<strong>{{ test.title }}</strong>
+      {% if test %}<strong>{{ test.title }}</strong><input type="hidden" name="revision" value="{{ test.revision }}">
       {% else %}<div class="field">{{ form.title.label_tag }}{{ form.title }}{{ form.title.errors }}</div>{% endif %}
       <div class="spread"><span>Выбрано вопросов</span><b data-count aria-live="polite">0</b></div>
       <button class="btn primary">{% if test %}Добавить в черновик{% else %}Создать черновик{% endif %}</button>

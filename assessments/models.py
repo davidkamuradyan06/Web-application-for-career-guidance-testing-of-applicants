@@ -8,6 +8,7 @@ from django.utils import timezone
 
 class Test(models.Model):
     title = models.CharField(max_length=200)
+    revision = models.PositiveBigIntegerField(default=1, editable=False)
     description = models.TextField(blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="authored_tests"
@@ -25,16 +26,26 @@ class Test(models.Model):
     def locked(self):
         return self.is_archived or self.is_published or self.attempts.exists()
 
+    def mark_questions_changed(self):
+        # Question writers hold a row lock on this test until their transaction ends.
+        self.revision += 1
+        self.save(update_fields=["revision"])
+
     def __str__(self):
         return self.title
 
 
 class BankQuestion(models.Model):
+    revision = models.PositiveBigIntegerField(default=1, editable=False)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="bank_questions")
     prompt = models.TextField()
     topic = models.CharField(max_length=100, blank=True)
     is_shared = models.BooleanField(default=False)
     is_archived = models.BooleanField(default=False)
+
+    @property
+    def selection_key(self):
+        return f"{self.pk}:{self.revision}"
 
     def __str__(self):
         return self.prompt

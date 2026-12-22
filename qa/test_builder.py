@@ -1,5 +1,10 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
 import pytest
 from django.core.management import call_command
+from django.db import connections
+from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 
@@ -15,6 +20,11 @@ def account(number, role=User.Role.TEACHER, demo=False):
     return User.objects.create_user(
         f"+120255501{number:02}", role=role, phone_verified_at=timezone.now(), is_demo=demo,
     )
+
+
+def post_current(client, url, obj, data=None):
+    obj.refresh_from_db()
+    return client.post(url, {**(data or {}), "revision": obj.revision})
 
 
 def question_data(prompt="Что интереснее?"):
@@ -68,14 +78,16 @@ def test_only_shared_questions_are_copied_and_only_the_author_can_edit(client, t
     other = account(32)
     client.force_login(other)
     bank = reverse("bank")
-    data = {"title": "Тест коллеги", "questions": [item.pk]}
+    data = {"title": "Тест коллеги", "questions": [item.selection_key]}
     assert not client.get(bank).context["items"]
-    assert client.post(bank, data).status_code == 200
+    assert client.post(bank, data).status_code == 409
     assert not Assessment.objects.exists()
     edit = reverse("bank_edit", args=[item.pk])
     status = reverse("bank_status", args=[item.pk])
     client.force_login(teacher)
-    assert client.post(edit, {**question_data(), "is_shared": "on"}).status_code == 302
+    assert post_current(client, edit, item, {**question_data(), "is_shared": "on"}).status_code == 302
+    item.refresh_from_db()
+    data["questions"] = [item.selection_key]
     client.force_login(other)
     assert list(client.get(bank).context["items"]) == [item]
     assert client.post(edit, question_data("Подмена")).status_code == 404
@@ -83,16 +95,17 @@ def test_only_shared_questions_are_copied_and_only_the_author_can_edit(client, t
     assert client.post(bank, data).status_code == 302
     draft = other.authored_tests.get()
     client.force_login(teacher)
-    assert client.post(edit, {**question_data("Новый текст"), "key1": "people", "text1": "Другой"}).status_code == 302
-    assert client.post(status, {"action": "archive"}).status_code == 302
+    changed = {**question_data("Новый текст"), "key1": "people", "text1": "Другой"}
+    assert post_current(client, edit, item, changed).status_code == 302
+    assert post_current(client, status, item, {"action": "archive"}).status_code == 302
     assert not client.get(bank).context["items"]
     assert list(client.get(bank, {"archive": 1}).context["items"]) == [item]
     assert client.get(edit).status_code == 404
-    assert client.post(status, {"action": "restore"}).status_code == 302
+    assert post_current(client, status, item, {"action": "restore"}).status_code == 302
     client.force_login(other)
     assert not client.get(bank).context["items"]
     question = draft.questions.get()
-    assert question.prompt == item.prompt
+    assert question.prompt == "Что интереснее?"
     assert question.choices.count() == 4
     assert question.choices.first().text == "Ответ 1"
     assert question.choices.first().weights == {"tech": 1}
@@ -105,15 +118,17 @@ def test_invalid_selection_is_atomic_and_repeated_import_skips_duplicates(client
     for author in (account(33), account(34, demo=True)):
         foreign = BankQuestion.objects.create(created_by=author, prompt="Чужой", is_shared=author.is_demo)
         assert foreign not in client.get(url).context["items"]
-        assert client.post(url, {"questions": [second.pk, foreign.pk]}).status_code == 200
-    assert client.post(url, {"questions": ["строка"]}).status_code == 400
-    assert client.post(url, {}).status_code == 200
+        keys = [second.selection_key, foreign.selection_key]
+        assert post_current(client, url, draft, {"questions": keys}).status_code == 409
+    assert post_current(client, url, draft, {"questions": ["строка"]}).status_code == 400
+    assert post_current(client, url, draft).status_code == 200
     assert draft.questions.count() == 1
     for _ in range(2):
-        assert client.post(url, {"questions": [item.pk, second.pk, second.pk]}).status_code == 302
+        keys = [item.selection_key, second.selection_key, second.selection_key]
+        assert post_current(client, url, draft, {"questions": keys}).status_code == 302
     assert list(draft.questions.values_list("position", "prompt")) == [(1, item.prompt), (2, "Второй")]
     second.choices.first().delete()
-    assert client.post(reverse("bank"), {"title": "Сбой", "questions": [item.pk, second.pk]}).status_code == 200
+    assert client.post(reverse("bank"), {"title": "Сбой", "questions": keys}).status_code == 409
     assert Assessment.objects.count() == 1
 
 
@@ -123,11 +138,11 @@ def test_order_preview_and_removal_are_scoped_to_draft(client, item, draft):
     third = copy_question(item, draft, 3)
     url = reverse("edit_test", args=[draft.pk])
     for ids in ([first.pk], [first.pk, second.pk, second.pk], [first.pk, second.pk, 0]):
-        assert client.post(url, {"title": "Не сохранять", "order": ids}).status_code == 400
+        assert post_current(client, url, draft, {"title": "Не сохранять", "order": ids}).status_code == 400
     draft.refresh_from_db()
     assert draft.title == "Тест"
     assert list(draft.questions.all()) == [first, second, third]
-    assert client.post(url, {"title": "Порядок", "order": [third.pk, first.pk, second.pk]}).status_code == 302
+    assert post_current(client, url, draft, {"title": "Порядок", "order": [third.pk, first.pk, second.pk]}).status_code == 302
     draft.refresh_from_db()
     assert draft.title == "Порядок"
     preview = reverse("preview", args=[draft.pk])
@@ -137,7 +152,7 @@ def test_order_preview_and_removal_are_scoped_to_draft(client, item, draft):
     remove = reverse("remove_question", args=[draft.pk, first.pk])
     assert client.get(remove).status_code == 200
     assert draft.questions.count() == 3
-    assert client.post(remove).status_code == 302
+    assert post_current(client, remove, draft).status_code == 302
     assert list(draft.questions.values_list("pk", "position")) == [(third.pk, 1), (second.pk, 2)]
     assert item.choices.count() == 4
 
@@ -173,7 +188,7 @@ def test_archive_stops_new_starts_keeps_history_and_restores_hidden(client, teac
                            ("add_from_bank", [draft.pk]), ("add_question", [draft.pk])]:
             assert client.post(reverse(name, args=args), {"questions": [item.pk]}).status_code == 403
 
-    assert client.post(edit, {"action": "publish", "title": "Обновлённый"}).status_code == 302
+    assert post_current(client, edit, draft, {"action": "publish", "title": "Обновлённый"}).status_code == 302
     draft.refresh_from_db()
     assert draft.title == "Обновлённый" and draft.is_published
     assert_locked()
@@ -181,10 +196,10 @@ def test_archive_stops_new_starts_keeps_history_and_restores_hidden(client, teac
     assert client.post(start).status_code == 302
     attempt = draft.attempts.get()
     client.force_login(teacher)
-    assert client.post(edit, {"action": "archive"}).status_code == 302
+    assert post_current(client, edit, draft, {"action": "archive"}).status_code == 302
     assert not client.get(reverse("teacher")).context["tests"]
     assert client.get(reverse("teacher"), {"archive": 1}).context["tests"] == [draft]
-    assert client.post(edit, {"action": "publish"}).status_code == 403
+    assert post_current(client, edit, draft, {"action": "publish"}).status_code == 403
     assert_locked()
     client.force_login(new_student)
     assert client.post(start).status_code == 404
@@ -193,7 +208,7 @@ def test_archive_stops_new_starts_keeps_history_and_restores_hidden(client, teac
     assert client.post(reverse("take", args=[attempt.pk, 1]), {"choice": question.choices.first().pk}).status_code == 302
     client.force_login(teacher)
     assert client.get(reverse("teacher")).context["summary"]["attempts"] == 1
-    assert client.post(edit, {"action": "restore"}).status_code == 302
+    assert post_current(client, edit, draft, {"action": "restore"}).status_code == 302
     draft.refresh_from_db()
     assert not draft.is_archived and not draft.is_published
     assert_locked()
@@ -202,20 +217,135 @@ def test_archive_stops_new_starts_keeps_history_and_restores_hidden(client, teac
 
 def test_last_removal_and_invalid_publish_preserve_draft(client, draft, item):
     url = reverse("bank")
-    selected = {"questions": [item.pk], "title": " "}
+    selected = {"questions": [item.selection_key], "title": " "}
     assert client.post(url, selected).context["form"].errors
     assert client.post(url + "?archive=1", selected).status_code == 403
     assert client.post(reverse("bank_status", args=[item.pk]), {"action": "other"}).status_code == 400
     edit = reverse("edit_test", args=[draft.pk])
-    response = client.post(edit, {"action": "publish", "title": ""})
+    response = post_current(client, edit, draft, {"action": "publish", "title": ""})
     assert response.context["form"].errors
     remove = reverse("remove_question", args=[draft.pk, draft.questions.get().pk])
-    assert client.post(remove).status_code == 302
+    assert post_current(client, remove, draft).status_code == 302
     assert not draft.questions.exists()
-    page = client.post(edit, {"action": "publish", "title": "Новое имя"})
+    page = post_current(client, edit, draft, {"action": "publish", "title": "Новое имя"})
     assert page.context["form"]["title"].value() == "Новое имя"
     draft.refresh_from_db()
     assert not draft.is_published
+
+
+def test_second_tab_cannot_overwrite_or_delete_an_edited_question(client, draft):
+    q = draft.questions.get()
+    old = draft.revision
+    url = reverse("edit_question", args=[draft.pk, q.pk])
+    first = {**question_data("Первая редакция"), "revision": old}
+    assert client.post(url, first).status_code == 302
+    second = {**question_data("Правка другой вкладки"), "revision": old, "key1": "people"}
+    conflict = client.post(url, second)
+    assert conflict.status_code == 409
+    for value in ("Первая редакция", "Правка другой вкладки", "Технологии", "Работа с людьми"):
+        assert value in conflict.content.decode()
+    assert client.post(url, question_data("Старая форма")).status_code == 409
+    remove = reverse("remove_question", args=[draft.pk, q.pk])
+    assert client.post(remove, {"revision": old}).status_code == 409
+    assert client.post(reverse("edit_test", args=[draft.pk]), {
+        "revision": old, "title": "Не публиковать", "action": "publish",
+    }).status_code == 409
+    draft.refresh_from_db()
+    assert not draft.is_published and draft.revision == old + 1
+    assert draft.questions.get().prompt == first["prompt"]
+    assert q.choices.first().weights == {"tech": 1}
+    assert post_current(client, url, draft, question_data("Сверено")).status_code == 302
+
+
+def test_changed_shared_weights_cancel_whole_import_until_review(client, teacher, item):
+    edit = reverse("bank_edit", args=[item.pk])
+    data = {**question_data(), "is_shared": "on"}
+    assert post_current(client, edit, item, data).status_code == 302
+    item.refresh_from_db()
+    old_key = item.selection_key
+    old_revision = item.revision
+    other = account(40)
+    draft = Assessment.objects.create(created_by=other, title="Пустой")
+    client.force_login(other)
+    bank = reverse("bank")
+    assert old_key in client.get(bank).content.decode()
+    client.post(reverse("bank_create"), question_data("Второй"))
+    own = other.bank_questions.get()
+    client.force_login(teacher)
+    assert post_current(client, edit, item, {**data, "key1": "people"}).status_code == 302
+    assert client.post(edit, {**data, "revision": old_revision}).status_code == 409
+    assert client.post(reverse("bank_status", args=[item.pk]), {
+        "action": "archive", "revision": old_revision,
+    }).status_code == 409
+    client.force_login(other)
+    selected = {"title": "Сохранить заголовок", "questions": [own.selection_key, old_key]}
+    page = client.post(bank, selected)
+    assert page.status_code == 409
+    assert selected["title"] in page.content.decode()
+    assert other.authored_tests.count() == 1
+    url = reverse("add_from_bank", args=[draft.pk])
+    assert post_current(client, url, draft, selected).status_code == 409
+    assert not draft.questions.exists()
+    item.refresh_from_db()
+    assert not item.is_archived
+    selected["questions"] = [own.selection_key, item.selection_key]
+    assert post_current(client, url, draft, selected).status_code == 302
+    assert draft.questions.count() == 2
+    assert draft.questions.get(prompt=item.prompt).choices.first().weights == {"people": 1}
+
+
+def test_old_draft_page_cannot_change_order_or_title_after_import(client, draft, teacher):
+    old_revision = draft.revision
+    client.post(reverse("bank_create"), question_data("Ещё один"))
+    item = teacher.bank_questions.get(prompt="Ещё один")
+    url = reverse("add_from_bank", args=[draft.pk])
+    assert post_current(client, url, draft, {"questions": [item.selection_key]}).status_code == 302
+    order = list(draft.questions.values_list("pk", flat=True))
+    change = {"revision": old_revision, "title": "Подмена", "order": order[::-1]}
+    assert client.post(reverse("edit_test", args=[draft.pk]), change).status_code == 409
+    assert client.post(url, {**change, "questions": [item.selection_key]}).status_code == 409
+    draft.refresh_from_db()
+    assert draft.title == "Тест"
+    assert list(draft.questions.values_list("pk", flat=True)) == order
+
+
+def test_publication_in_another_tab_allows_review_but_blocks_stale_edit(client, draft):
+    old = draft.revision
+    edit = reverse("edit_test", args=[draft.pk])
+    q = draft.questions.get()
+    assert client.post(edit, {"revision": old, "action": "publish"}).status_code == 302
+    stale = {"revision": old, **question_data("Не менять")}
+    response = client.post(reverse("edit_question", args=[draft.pk, q.pk]), stale)
+    assert response.status_code == 409
+    assert response.context["review_url"] == edit
+    assert client.post(reverse("remove_question", args=[draft.pk, q.pk]), stale).status_code == 409
+    assert client.post(edit, {"revision": old, "title": "Другое"}).status_code == 409
+    assert draft.questions.get().prompt == q.prompt
+    draft.refresh_from_db()
+    assert draft.is_published and draft.title == "Тест"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_simultaneous_edits_preserve_exactly_one_whole_form(client, draft):
+    q = draft.questions.get()
+    url = reverse("edit_question", args=[draft.pk, q.pk])
+    barrier = Barrier(2)
+
+    def submit(label):
+        try:
+            tab = Client()
+            tab.cookies.update(client.cookies)
+            data = {**question_data(label), "text1": label, "revision": draft.revision}
+            barrier.wait(timeout=10)
+            return tab.post(url, data).status_code, label
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = dict(pool.map(submit, ("Редакция А", "Редакция Б")))
+    assert set(results) == {302, 409}
+    q.refresh_from_db()
+    assert q.prompt == q.choices.first().text == results[302]
 
 
 def test_demo_bank_keeps_teacher_edits_on_repeated_seed(settings):

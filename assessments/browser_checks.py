@@ -81,6 +81,56 @@ class BrowserChecks(StaticLiveServerTestCase):
             finally:
                 browser.close()
 
+    def test_stale_selection_and_question_in_two_tabs(self):
+        call_command("seed_demo", verbosity=0)
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel="msedge", headless=True)
+            try:
+                context = browser.new_context()
+                context.set_default_timeout(7000)
+                first = context.new_page()
+                second = context.new_page()
+                first.set_viewport_size({"width": 1440, "height": 900})
+                second.set_viewport_size({"width": 390, "height": 844})
+                first.goto(self.live_server_url + "/login/")
+                first.locator('main form[action="/demo/teacher/"] button').click()
+                first.get_by_role("link", name="Банк вопросов").click()
+                second.goto(first.url)
+                card = second.locator(".bank-item").first
+                card.get_by_role("checkbox").check()
+                second.fill("#id_title", "Тест в двух вкладках")
+                first.locator(".bank-actions a").first.click()
+                first.select_option("#id_key1", "people")
+                first.get_by_role("button", name="Сохранить в банк").click()
+                first.wait_for_url("**/teacher/bank/")
+                second.locator("#selection button").click()
+                expect(second.get_by_role("status")).to_contain_text("Ничего не добавлено")
+                expect(second.locator("#id_title")).to_have_value("Тест в двух вкладках")
+                expect(card.locator("li").first).to_contain_text("Работа с людьми")
+                expect(card.get_by_role("checkbox")).not_to_be_checked()
+                self.assert_fits(second)
+                card.get_by_role("checkbox").check()
+                second.locator("#selection button").click()
+                second.locator(".draft-rows").get_by_role("link", name="Изменить").click()
+                expect(second.locator("#id_key1")).to_have_value("people")
+                first.goto(second.url)
+                first.fill("#id_prompt", "Первая редакция")
+                first.locator("main form button.primary").click()
+                expect(first.locator(".draft-rows")).to_contain_text("Первая редакция")
+                second.fill("#id_prompt", "Предложение второй вкладки")
+                second.locator("main form button.primary").click()
+                expect(second.get_by_role("alert")).to_contain_text("устарела")
+                expect(second.locator("main")).to_contain_text("Первая редакция")
+                expect(second.locator("main")).to_contain_text("Предложение второй вкладки")
+                for width in (390, 1440):
+                    second.set_viewport_size({"width": width, "height": 844})
+                    self.assert_fits(second)
+                with context.expect_page() as popup:
+                    second.get_by_role("link", name="Открыть актуальную версию").click()
+                expect(popup.value.locator("#id_prompt")).to_have_value("Первая редакция")
+            finally:
+                browser.close()
+
     def test_teacher_filters_details_and_excel(self):
         call_command("seed_demo", verbosity=0)
         selected = Assessment.objects.order_by("pk").first()

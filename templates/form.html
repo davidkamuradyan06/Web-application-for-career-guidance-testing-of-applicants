@@ -7,6 +7,7 @@
     <h1>{{ title }}</h1>
     {% if test %}<p>За выбранный вариант начисляется один балл по указанному направлению.</p>{% endif %}
     <form method="post">{% csrf_token %}
+      {% if test %}<input type="hidden" name="revision" value="{{ test.revision }}">{% endif %}
       <div {% if test %}class="edit-options"{% endif %}>{% include 'fields.html' %}</div>
       <button class="btn primary">Сохранить</button>
     </form>

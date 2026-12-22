@@ -1,5 +1,9 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
 import pytest
 from django.core.exceptions import ValidationError
+from django.db import connections
 from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
@@ -37,9 +41,10 @@ def published(teacher):
         data[f"text{number}"] = f"Вариант {number}"
         data[f"key{number}"] = direction
     for prompt in ("Первый вопрос", "Второй вопрос"):
-        response = client.post(url, dict(data, prompt=prompt))
+        response = client.post(url, dict(data, prompt=prompt, revision=test.revision))
+        test.refresh_from_db()
         assert response.url == created.url
-    client.post(created.url, {"action": "publish"})
+    client.post(created.url, {"action": "publish", "revision": test.revision})
     test.refresh_from_db()
     assert test.is_published
     return test
@@ -48,7 +53,7 @@ def published(teacher):
 def test_repeated_option_text_is_rejected(client, teacher):
     draft = Assessment.objects.create(title="Черновик", created_by=teacher)
     client.force_login(teacher)
-    data = {"prompt": "Как провести вечер?"}
+    data = {"prompt": "Как провести вечер?", "revision": draft.revision}
     for number, text in enumerate(("Собрать робота", "Читать", "Рисовать", " ЧИТАТЬ "), 1):
         data[f"text{number}"] = text
         data[f"key{number}"] = "design"
@@ -90,6 +95,41 @@ def test_result_certificate_and_teacher_scope(client, published, student):
     assert item not in client.get(reverse("teacher")).context["results"]
     assert client.get(details).status_code == 404
     assert client.get(reverse("edit_test", args=[published.pk])).status_code == 404
+
+
+@pytest.mark.django_db(transaction=True)
+def test_parallel_start_and_final_answer_from_same_session(client, published, student):
+    client.force_login(student)
+    first, last = published.questions.all()
+
+    def double_post(url, data):
+        barrier = Barrier(2)
+
+        def send():
+            try:
+                tab = Client()
+                tab.cookies.update(client.cookies)
+                barrier.wait(timeout=10)
+                response = tab.post(url, data)
+                assert response.status_code == 302
+                return response.url
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            requests = [pool.submit(send) for _ in range(2)]
+            return [request.result() for request in requests]
+
+    starts = double_post(reverse("start", args=[published.pk]), {})
+    attempt = Attempt.objects.get(student=student, test=published)
+    assert starts == [reverse("take", args=[attempt.pk, first.position])] * 2
+    second = client.post(starts[0], {"choice": first.choices.get(position=1).pk})
+    results = double_post(second.url, {"choice": last.choices.get(position=2).pk})
+    result = Result.objects.get(attempt=attempt)
+    assert results == [reverse("result", args=[result.pk])] * 2
+    assert result.scores == {"tech": 1, "science": 1, "design": 0, "people": 0}
+    assert attempt.answers.count() == 2
+    assert Award.objects.filter(result=result, kind=Award.Kind.CERTIFICATE).count() == 1
 
 
 def test_blank_or_unrelated_answer_and_skipped_question(client, published, student):

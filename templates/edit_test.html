@@ -14,6 +14,7 @@
     {% else %}
       <h1>{% if test %}Редактировать тест{% else %}Новый тест{% endif %}</h1>
       <form method="post" id="draft">{% csrf_token %}
+        {% if test %}<input type="hidden" name="revision" value="{{ test.revision }}">{% endif %}
         {% include 'fields.html' %}
         <div class="buttons">
           <button class="btn primary">Сохранить черновик</button>
@@ -23,6 +24,7 @@
     {% endif %}
     {% if test %}
     <form method="post" class="buttons mt-3">{% csrf_token %}
+      <input type="hidden" name="revision" value="{{ test.revision }}">
       {% if test.is_archived %}
         <button class="btn primary" name="action" value="restore">Восстановить</button>
       {% elif test.is_published %}

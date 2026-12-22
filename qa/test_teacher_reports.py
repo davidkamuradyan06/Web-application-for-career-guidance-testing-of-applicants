@@ -2,6 +2,8 @@ from datetime import datetime, timezone
 from io import BytesIO
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from openpyxl import load_workbook
 
@@ -45,6 +47,27 @@ def read_sheet(response):
     assert response["Content-Disposition"].endswith('filename="proftest-results.xlsx"')
     data = b"".join(response.streaming_content)
     return load_workbook(BytesIO(data)).active
+
+
+@pytest.mark.django_db
+def test_report_query_count_does_not_grow_per_visible_student(client):
+    teacher = user(70, User.Role.TEACHER)
+    client.force_login(teacher)
+    exam = Assessment.objects.create(created_by=teacher, title="Сравнение")
+    counts = []
+    for i in range(1, 11):
+        pupil = user(70 + i)
+        Profile.objects.create(user=pupil, first_name="Ученик", last_name=f"Пример {i}")
+        record(exam, pupil, i, {"tech": 1})
+        if i in (1, 10):
+            with CaptureQueriesContext(connection) as queries:
+                page = client.get(reverse("teacher"))
+            assert page.status_code == 200
+            assert len(page.context["results"]) == i
+            assert page.context["summary"]["students"] == i
+            counts.append(len(queries))
+            print(f"teacher rows={i} queries={len(queries)} html_bytes={len(page.content)}")
+    assert counts[1] == counts[0]
 
 
 def test_summary_counts_students_once_and_uses_only_owned_results(client, report):

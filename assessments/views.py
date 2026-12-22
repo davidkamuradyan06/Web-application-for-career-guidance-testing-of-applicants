@@ -7,6 +7,7 @@ from django.db import transaction
 from django.db.models import Count, Max
 from django.http import FileResponse, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
@@ -18,6 +19,7 @@ from .access import student_only, teacher_only
 from .forms import QuestionForm, ReportFilters, TestForm
 from .models import Answer, Attempt, Question, Result, Test
 from .reports import filtered_results, leading_directions, summarize, teacher_results
+from .revisions import conflict, current_revision, stale_draft
 from .services import (
     breakdown, copy_question, finish, leaders, publication_error, renumber_questions, start_or_resume,
 )
@@ -158,21 +160,29 @@ def export_results(request):
 @teacher_only
 @transaction.atomic
 def edit_test(request, pk=None):
-    test = get_object_or_404(Test.objects.select_for_update(), pk=pk, created_by=request.user) if pk else None
+    test = (get_object_or_404(Test.objects.select_for_update(), pk=pk, created_by=request.user)
+            if pk is not None else None)
     locked = test and test.locked
     form = TestForm(request.POST or None, instance=test)
     if request.method == "POST":
         action = request.POST.get("action")
+        if test and not current_revision(request, test):
+            if locked and "revision" not in request.POST:
+                raise PermissionDenied
+            if "title" in request.POST:
+                return conflict(request, saved=TestForm(instance=test), submitted=form)
+            return conflict(request)
+        if test and test.is_archived and action not in ("archive", "restore", "copy"):
+            raise PermissionDenied
         if test and action in ("archive", "restore"):
             archive = action == "archive"
             if test.is_archived != archive:
                 test.is_archived = archive
                 test.is_published = False
-                test.save(update_fields=["is_archived", "is_published"])
+                test.revision += 1
+                test.save(update_fields=["is_archived", "is_published", "revision"])
             messages.success(request, "Тест в архиве." if archive else "Тест восстановлен без публикации.")
             return redirect("teacher")
-        if test and test.is_archived and action != "copy":
-            raise PermissionDenied
         if test and action == "publish":
             error = publication_error(test)
             if error:
@@ -184,7 +194,8 @@ def edit_test(request, pk=None):
             publish = action == "publish"
             if publish != test.is_published:
                 test.is_published = publish
-                test.save(update_fields=["is_published"])
+                test.revision += 1
+                test.save(update_fields=["is_published", "revision"])
             return redirect("edit_test", test.pk)
         if test and action == "copy":
             draft = Test.objects.create(title=test.title[:190] + " (копия)", description=test.description,
@@ -200,6 +211,8 @@ def edit_test(request, pk=None):
             test = form.save(commit=False)
             test.created_by = request.user
             test.is_published = bool(test.pk and action == "publish")
+            if test.pk:
+                test.revision += 1
             test.save()
             messages.success(request, "Тест опубликован." if test.is_published else "Черновик сохранён.")
             return redirect("edit_test", test.pk)
@@ -210,9 +223,12 @@ def edit_test(request, pk=None):
 @transaction.atomic
 def edit_question(request, pk, question_id=None):
     test = get_object_or_404(Test.objects.select_for_update(), pk=pk, created_by=request.user)
-    if test.locked:
-        raise PermissionDenied
-    question = get_object_or_404(test.questions, pk=question_id) if question_id else None
+    if stale_draft(request, test):
+        current = test.questions.filter(pk=question_id).first() if question_id else None
+        can_review = not test.locked and (current or question_id is None)
+        return conflict(request, saved=QuestionForm(question=current), submitted=QuestionForm(request.POST),
+                        review_url=request.path if can_review else reverse("edit_test", args=[pk]))
+    question = get_object_or_404(test.questions, pk=question_id) if question_id is not None else None
     form = QuestionForm(request.POST or None, question=question)
     if request.method == "POST" and form.is_valid():
         data = form.cleaned_data
@@ -222,6 +238,7 @@ def edit_question(request, pk, question_id=None):
         question.prompt = data["prompt"]
         question.save()
         form.save_choices(question)
+        test.mark_questions_changed()
         return redirect("edit_test", pk)
     return render(request, "form.html", {"form": form, "test": test,
                                          "title": "Редактировать вопрос" if question else "Новый вопрос"})

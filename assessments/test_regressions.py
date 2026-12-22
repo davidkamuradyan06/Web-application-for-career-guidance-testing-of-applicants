@@ -86,6 +86,10 @@ class AssessmentTests(TestCase):
         self.edit = reverse("edit_test", args=[self.test.pk])
         self.first, self.last = self.test.questions.all()
 
+    def post_test(self, data, **kwargs):
+        self.test.refresh_from_db()
+        return self.teacher.post(self.edit, {**data, "revision": self.test.revision}, **kwargs)
+
     def test_scoring(self):
         scores = calculate_scores([{"tech": 1}, {"science": 1}, {"tech": 1}])
         self.assertEqual(scores, {"tech": 2, "science": 1, "design": 0, "people": 0})
@@ -94,22 +98,23 @@ class AssessmentTests(TestCase):
         self.test.is_published = False
         self.test.save()
         self.test.questions.all().delete()
-        response = self.teacher.post(self.edit, {"action": "publish"}, follow=True)
+        response = self.post_test({"action": "publish"}, follow=True)
         self.assertContains(response, "Добавьте хотя бы один вопрос")
         self.test.refresh_from_db()
         self.assertFalse(self.test.is_published)
 
     def test_bad_question_can_be_repaired_in_draft(self):
-        self.teacher.post(self.edit, {"action": "unpublish"})
+        self.post_test({"action": "unpublish"})
         self.first.choices.update(weights= ["invalid"])
         url = reverse("edit_question", args=[self.test.pk, self.first.pk])
         self.assertContains(self.teacher.get(url), "Выберите направление")
-        data = {"prompt": "Исправлено"}
+        self.test.refresh_from_db()
+        data = {"prompt": "Исправлено", "revision": self.test.revision}
         for i, key in enumerate(("tech", "science", "design", "people"), 1):
             data[f"text{i}"] = f"Вариант {i}"
             data[f"key{i}"] = key
         self.assertRedirects(self.teacher.post(url, data), self.edit)
-        self.teacher.post(self.edit, {"action": "publish"})
+        self.post_test({"action": "publish"})
         self.assertEqual(self.client.post(self.start).status_code, 302)
 
     def test_admin_cannot_rewrite_or_delete_history(self):
@@ -135,10 +140,10 @@ class AssessmentTests(TestCase):
             url = reverse(f"admin:{name}_changelist")
             admin.post(url, {"action": "delete_selected", "_selected_action": obj.pk, "post": "yes"})
             self.assertTrue(type(obj).objects.filter(pk=obj.pk).exists())
-        self.teacher.post(self.edit, {"action": "unpublish"})
-        self.assertEqual(self.teacher.post(self.edit, {"title": "Изменено"}).status_code, 403)
-        copy = self.teacher.post(self.edit, {"action": "copy"})
-        self.assertEqual(self.teacher.post(copy.url, {"title": "Новая версия"}).status_code, 302)
+        self.post_test({"action": "unpublish"})
+        self.assertEqual(self.post_test({"title": "Изменено"}).status_code, 403)
+        copy = self.post_test({"action": "copy"})
+        self.assertEqual(self.teacher.post(copy.url, {"title": "Новая версия", "revision": 1}).status_code, 302)
 
     def test_bad_options_cannot_be_published_or_started(self):
         choice = self.first.choices.first()
@@ -159,7 +164,7 @@ class AssessmentTests(TestCase):
     def assert_publication_blocked(self):
         self.test.is_published = False
         self.test.save()
-        response = self.teacher.post(self.edit, {"action": "publish"}, follow=True)
+        response = self.post_test({"action": "publish"}, follow=True)
         self.assertContains(response, "Вопрос 1")
         self.test.refresh_from_db()
         self.assertFalse(self.test.is_published)
@@ -177,7 +182,7 @@ class AssessmentTests(TestCase):
         self.client.post(self.start)
         for action, expected in (("unpublish", False), ("publish", True), ("unpublish", False)):
             for _ in range(2):
-                self.assertRedirects(self.teacher.post(self.edit, {"action": action}), self.edit)
+                self.assertRedirects(self.post_test({"action": action}), self.edit)
                 self.test.refresh_from_db()
                 self.assertEqual(self.test.is_published, expected)
         self.assertContains(self.client.get(reverse("student")), self.start)

@@ -1,0 +1,23 @@
+{% extends 'builder_base.html' %}
+{% block title %}Сверка изменений{% endblock %}
+{% block content %}
+<section class="narrow builder">
+  <div class="panel">
+    <h1>Данные изменились</h1>
+    <div class="notice" role="alert">Эта страница устарела. Правки из неё не записаны. Сохранённая версия осталась без изменений.</div>
+    {% if differences %}
+      <p>Сверьте значения. Откройте актуальную версию в новой вкладке и перенесите нужные правки.</p>
+      {% for label, saved, proposed in differences %}
+        <h3>{{ label }}</h3>
+        <div class="two mb-3">
+          <div><b>Сохранено</b><p>{{ saved|linebreaksbr }}</p></div>
+          <div><b>В вашей форме</b><p>{{ proposed|linebreaksbr }}</p></div>
+        </div>
+      {% endfor %}
+    {% else %}
+      <p>Сверьте содержание и порядок вопросов в актуальной версии, затем повторите нужное действие.</p>
+    {% endif %}
+    <a class="btn primary" href="{{ review_url }}" target="_blank" rel="noopener">Открыть актуальную версию <i class="bi bi-box-arrow-up-right"></i></a>
+  </div>
+</section>
+{% endblock %}
