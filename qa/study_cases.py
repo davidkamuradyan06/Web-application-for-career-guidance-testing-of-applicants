@@ -52,7 +52,9 @@ def prepare(case):
 class Trial:
     def __init__(self, browser, base, row, setup):
         self.setup = setup
-        self.browser = browser
+        # A fixed Playwright viewport would ignore the participant resizing Edge.
+        self.context = browser.new_context(no_viewport=True, accept_downloads=True)
+        self.signed_in = set()
         self.base = base
         self.row = row
         self.human = row["method"] == "manual"
@@ -61,13 +63,18 @@ class Trial:
         self.title = f'ПрофТест · {CASES[row["case"]]} · повтор {row["round"]} из {ROUNDS}'
 
     def page(self, role, path):
-        page = self.browser.new_page(viewport={"width": 1280, "height": 800}, accept_downloads=True)
+        # Two tabs in a single visible window. The two loopback host names keep
+        # the pupil and teacher session cookies separate in the archive case.
+        page = self.context.new_page()
         page.set_default_timeout(self.timeout)
-        page.goto(self.base + "/login/")
-        page.locator(f'main form[action="/demo/{role}/"] button').click()
-        page.wait_for_url(f"**/{role}/")
-        if path != f"/{role}/":
-            page.goto(self.base + path)
+        base = self.base if role == "teacher" else self.base.replace("127.0.0.1", "localhost")
+        if role not in self.signed_in:
+            page.goto(base + "/login/")
+            page.locator(f'main form[action="/demo/{role}/"] button').click()
+            page.wait_for_url(f"**/{role}/")
+            self.signed_in.add(role)
+        if page.url != base + path:
+            page.goto(base + path)
         page.evaluate("document.fonts.ready")
         return page
 
@@ -79,11 +86,12 @@ class Trial:
         if self.row["method"] == "practice" and len(buttons) == 2:
             folder = Path(os.environ["STUDY_CSV"]).with_suffix("")
             folder.mkdir(exist_ok=True)
-            page.screenshot(path=folder / f'{self.row["case"]}.png')
+            check_resizing(page, folder, self.row["case"])
         if buttons:
             if not self.human:
                 page.locator("#study-panel button").first.click()
-            page.wait_for_selector("#study-panel[data-answer]", timeout=self.timeout)
+            wait = 600000 if self.human and len(buttons) == 1 else self.timeout
+            page.wait_for_selector("#study-panel[data-answer]", timeout=wait)
             answer = page.locator("#study-panel").get_attribute("data-answer")
             if answer != "0":
                 self.row["status"] = "disagreed"
@@ -92,9 +100,11 @@ class Trial:
     def begin(self, page, task):
         self.row["setup_s"] = elapsed(self.setup)
         start = perf_counter()
-        if self.guided:
-            self.show(page, task + " Вкладки переключатся сами. Следуйте подсказкам сверху.", ["Начать"])
-        self.row["intro_s"] = elapsed(start) if self.guided else 0
+        try:
+            if self.guided:
+                self.show(page, task + " Вкладки переключатся сами. Следуйте подсказкам сверху.", ["Начать"])
+        finally:
+            self.row["intro_s"] = elapsed(start) if self.guided else 0
         self.start = perf_counter()
 
     def observe(self, page, expected):
@@ -114,6 +124,8 @@ class Trial:
         expect(card.get_by_role("checkbox")).to_be_checked()
         expect(picker.locator("#id_title")).to_have_value("Сборка")
         self.show(editor, "В поле «Направление 1» выберите «Работа с людьми». Нажмите «Сохранить в банк».")
+        if self.row["method"] == "practice":
+            check_resizing(editor, Path(os.environ["STUDY_CSV"]).with_suffix(""), "editor")
         if not self.human:
             editor.select_option("#id_key1", "people")
             editor.get_by_role("button", name="Сохранить в банк").click()
@@ -206,6 +218,33 @@ class Trial:
         expect(page.locator("#id_date_to")).to_have_value(DAY)
         assert len(data) == 2 and data[1][2:4] == (test_id, REPORT_TITLE)
         assert data[1][0].date().isoformat() == DAY and sum(data[1][4:8]) == 6
+
+
+def check_resizing(page, folder, name):
+    """Resize the Edge window itself. Setting the page viewport would hide the original bug."""
+    folder.mkdir(exist_ok=True)
+    session = page.context.new_cdp_session(page)
+    try:
+        window = session.send("Browser.getWindowForTarget")["windowId"]
+        widths = []
+        for width, height in ((1360, 940), (640, 740), (1280, 900)):
+            session.send("Browser.setWindowBounds", {
+                "windowId": window, "bounds": {"width": width, "height": height},
+            })
+            narrow = width < 760
+            page.wait_for_function("compact => (innerWidth < 760) === compact", arg=narrow)
+            widths.append(page.evaluate("innerWidth"))
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            assert page.locator("#menu").is_visible() == narrow
+            if name == "bank":
+                expect(page.locator(".bank-layout")).to_have_css("display", "flex" if narrow else "grid")
+            if name == "editor":
+                expect(page.locator(".edit-options")).to_have_css("display", "block" if narrow else "grid")
+            if width != 1360:
+                page.screenshot(path=folder / f"{name}-{width}.png")
+        print(f"{name} · ширина страницы {widths}", flush=True)
+    finally:
+        session.detach()
 
 
 def elapsed(start):

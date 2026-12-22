@@ -1,5 +1,7 @@
 ({ title, message, buttons }) => {
-  document.getElementById("study-panel")?.remove();
+  const previous = document.getElementById("study-panel");
+  previous?.observer.disconnect();
+  previous?.remove();
   const panel = document.createElement("aside");
   panel.id = "study-panel";
   panel.setAttribute("aria-label", "Подсказка для проверки");
@@ -15,6 +17,18 @@
         padding:10px 16px;font-weight:750;color:#fff}
       #study-panel button:first-of-type {background:#fff;color:#142d54}
       #study-panel button:focus-visible {outline:3px solid #ffd365;outline-offset:4px}
+      html {scroll-padding-top:calc(var(--study-height,0px) + 12px)}
+      #study-panel ~ main .selection {top:calc(var(--study-height,0px) + 12px)}
+      @media(max-width:800px),(max-height:620px) {
+        #study-panel .study-inner {gap:8px;width:92%;padding:10px 0}
+        #study-panel .study-copy {flex-basis:100%;min-width:0;font-size:14px;overflow-wrap:anywhere}
+        #study-panel strong {font-size:12px}
+        #study-panel button {font-size:14px;flex:1;padding:7px 10px}
+      }
+      @media(max-height:460px) {
+        #study-panel {max-height:44vh;overflow:auto}
+        #study-panel ~ main .selection {position:static}
+      }
     </style>
     <div class="study-inner">
       <div class="study-copy"><strong></strong><span aria-live="polite"></span></div>
@@ -32,4 +46,8 @@
     panel.querySelector(".study-inner").append(button);
   }
   document.body.prepend(panel);
+  panel.observer = new ResizeObserver(() => {
+    document.documentElement.style.setProperty("--study-height", panel.offsetHeight + "px");
+  });
+  panel.observer.observe(panel);
 }
