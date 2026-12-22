@@ -66,8 +66,10 @@ def report(path):
         return ["Подсказки проверены программно. Тренировочные времена в исследование не входят."]
     if rounds == "1":
         lines.append("Пилотный прогон. Для устойчивых выводов нужны повторы.")
-    else:
+    elif mode == "paired":
         lines.append("Показаны медианы. Для сравнения вычислена медиана разностей внутри пар.")
+    else:
+        lines.append("Показаны медианы трёх автоматических повторов.")
     for case, title in CASES.items():
         auto = statistics.median(times[case, "auto"])
         text = f"{title}. Playwright {auto:.3f} с"

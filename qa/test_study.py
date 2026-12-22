@@ -52,6 +52,9 @@ def test_no_generated_human_times(tmp_path, mode):
     result = " ".join(report(save(tmp_path, make_rows(mode, 1))))
     assert "разница" not in result
     assert "человек" not in result
+    repeated = tmp_path / "three"
+    repeated.mkdir()
+    assert "разностей" not in " ".join(report(save(repeated, make_rows(mode, 3))))
     if mode == "practice":
         assert "Playwright" not in result
 
