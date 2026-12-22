@@ -71,16 +71,22 @@ def finish(attempt, submitted_at=None):
     return Result.objects.create(attempt=attempt, scores=scores, calculated_at=attempt.submitted_at)
 
 
+def usable_scores(scores):
+    return isinstance(scores, dict) and all(
+        key in DIRECTIONS and type(value) is int and value >= 0 for key, value in scores.items()
+    ) and sum(scores.values()) > 0
+
+
 def breakdown(result):
-    if not isinstance(result.scores, dict) or any(
-        key not in DIRECTIONS or type(value) is not int or value < 0 for key, value in result.scores.items()
-    ):
+    if not usable_scores(result.scores):
         return []
     total = sum(result.scores.values())
-    if not total:
-        return []
     rows = []
     for key, value in sorted(result.scores.items(), key=lambda item: -item[1]):
         label, tip = DIRECTIONS.get(key, (key, ""))
         rows.append({"label": label, "tip": tip, "points": value, "percent": round(100 * value / total)})
     return rows
+
+
+def leaders(rows):
+    return [row for row in rows if row["points"] == rows[0]["points"]] if rows else []

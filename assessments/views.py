@@ -4,18 +4,22 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
+from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Count, Max
-from django.http import HttpResponse
+from django.http import FileResponse, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
-from django.views.decorators.http import require_POST
+from django.utils import timezone
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_GET, require_POST
 
 from accounts.models import User
 from awards.models import Award
 from awards.services import try_issue_certificate
-from .forms import QuestionForm, TestForm
+from .forms import QuestionForm, ReportFilters, TestForm
 from .models import Answer, Attempt, Choice, Question, Result, Test
-from .services import OPTION_COUNT, breakdown, finish, publication_error, start_or_resume
+from .reports import filtered_results, leading_directions, summarize, teacher_results
+from .services import OPTION_COUNT, breakdown, finish, leaders, publication_error, start_or_resume
 
 
 def role_required(role):
@@ -106,15 +110,13 @@ def take(request, pk, position):
 
 @login_required
 def result(request, pk):
-    results = Result.objects.select_related("attempt__test", "attempt__student__profile")
     if request.user.role == User.Role.TEACHER:
-        results = results.filter(attempt__test__created_by=request.user)
+        results = teacher_results(request.user)
     else:
-        results = results.filter(attempt__student=request.user)
+        results = Result.objects.select_related("attempt__test").filter(attempt__student=request.user)
     item = get_object_or_404(results, pk=pk)
     rows = breakdown(item)
-    leaders = [row for row in rows if row["points"] == rows[0]["points"]] if rows else []
-    return render(request, "result.html", {"result": item, "rows": rows, "leaders": leaders,
+    return render(request, "result.html", {"result": item, "rows": rows, "leaders": leaders(rows),
                                            "certificate": item.awards.filter(kind=Award.Kind.CERTIFICATE).defer("pdf").first()})
 
 
@@ -137,11 +139,33 @@ def download(request, serial):
 
 
 @teacher_only
+@require_GET
+@never_cache
 def teacher(request):
-    tests = request.user.authored_tests.annotate(size=Count("questions")).order_by("-created_at")
-    results = Result.objects.filter(attempt__test__created_by=request.user).select_related(
-        "attempt__student__profile", "attempt__test").order_by("-calculated_at")
-    return render(request, "teacher.html", {"tests": tests, "results": results})
+    tests = request.user.authored_tests.annotate(size=Count("questions")).order_by("-created_at", "-pk")
+    filters = ReportFilters(request.GET, tests)
+    results = filtered_results(request.user, filters)
+    page = Paginator(results, 10).get_page(request.GET.get("page"))
+    for item in page.object_list:
+        item.directions = leading_directions(item)
+    return render(request, "teacher.html", {
+        "tests": tests, "filters": filters, "page": page, "results": page.object_list,
+        "summary": summarize(results, tests), "zone": timezone.get_current_timezone_name(),
+    })
+
+
+@teacher_only
+@require_GET
+@never_cache
+def export_results(request):
+    from .exports import results_workbook
+
+    filters = ReportFilters(request.GET, request.user.authored_tests.only("title"))
+    if not filters.is_valid():
+        return HttpResponseBadRequest("Проверьте выбранный тест и даты.", content_type="text/plain; charset=utf-8")
+    output = results_workbook(filtered_results(request.user, filters))
+    return FileResponse(output, as_attachment=True, filename="proftest-results.xlsx",
+                        content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 @teacher_only

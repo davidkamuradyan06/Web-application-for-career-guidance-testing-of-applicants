@@ -20,6 +20,7 @@ urlpatterns = [
     path("results/<int:pk>/certificate/", views.retry_certificate, name="retry_certificate"),
     path("awards/<uuid:serial>/", views.download, name="download"),
     path("teacher/", views.teacher, name="teacher"),
+    path("teacher/results.xlsx", views.export_results, name="export_results"),
     path("teacher/create/", views.edit_test, name="create_test"),
     path("teacher/<int:pk>/", views.edit_test, name="edit_test"),
     path("teacher/<int:pk>/add/", views.edit_question, name="add_question"),

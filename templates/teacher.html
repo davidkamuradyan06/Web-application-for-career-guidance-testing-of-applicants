@@ -1,24 +1,111 @@
 {% extends 'base.html' %}
+{% load static %}
 {% block title %}Кабинет преподавателя{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{% static 'teacher.css' %}">{% endblock %}
 {% block content %}
-<div class="spread page-title"><div><h1>Кабинет преподавателя</h1><a href="{% url 'profile' %}">{{ user.profile|default:"Мой профиль" }} <i class="bi bi-pencil-square"></i></a></div>
-  <a class="btn primary" href="{% url 'create_test' %}"><i class="bi bi-plus-lg"></i> Создать тест</a>
+<div class="teacher">
+  <div class="spread teacher-header">
+    <div>
+      <h1>Кабинет преподавателя</h1>
+      <a href="{% url 'profile' %}">{{ user.profile|default:"Мой профиль" }} <i class="bi bi-pencil-square"></i></a>
+    </div>
+    <a class="btn primary" href="{% url 'create_test' %}"><i class="bi bi-plus-lg"></i> Создать тест</a>
+  </div>
+
+  <section class="teacher-tests">
+    <h2>Мои тесты <span class="count">{{ tests|length }}</span></h2>
+    <div class="trio">
+    {% for test in tests %}
+      <a class="panel test-tile" href="{% url 'edit_test' test.pk %}">
+        <i class="icon bi bi-journal-text"></i>
+        <div><strong>{{ test.title }}</strong>
+          <small><span class="test-state {% if test.is_published %}published{% endif %}">{% if test.is_published %}Опубликован{% else %}Скрыт{% endif %}</span> · Вопросов — {{ test.size }}</small>
+        </div>
+        <i class="bi bi-chevron-right"></i>
+      </a>
+    {% empty %}
+      <p class="panel empty">Создайте первый тест, добавьте вопросы и опубликуйте его для учеников.</p>
+    {% endfor %}
+    </div>
+  </section>
+
+  <section class="section" id="results">
+    <div class="spread section-head">
+      <h2>Результаты учеников</h2>
+      {% if summary.attempts %}
+        <button class="btn export" type="submit" form="report-filters" formaction="{% url 'export_results' %}">
+          <i class="bi bi-file-earmark-excel"></i> Скачать Excel
+        </button>
+      {% endif %}
+    </div>
+    <form class="filters" id="report-filters" method="get" action="{% url 'teacher' %}#results">
+      {% for field in filters %}
+        <div class="field">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>
+      {% endfor %}
+      <button class="btn primary" type="submit"><i class="bi bi-funnel"></i> Применить</button>
+      {% if request.GET %}<a class="reset" href="{% url 'teacher' %}#results">Сбросить</a>{% endif %}
+    </form>
+
+    {% if summary.attempts %}
+    <div class="two charts">
+      <section class="panel">
+        <h3>Прохождения по тестам</h3>
+        <p>Прохождений — <b>{{ summary.attempts }}</b> · Учеников — <b>{{ summary.students }}</b></p>
+        <div class="bars">
+        {% for test, number in summary.by_test %}
+          <div class="test-bar">
+            <div class="spread"><span>{{ test.title }}</span><b>{{ number }}</b></div>
+            <progress aria-label="{{ test.title }}" value="{{ number }}" max="{{ summary.attempts }}"></progress>
+          </div>
+        {% endfor %}
+        </div>
+        {% if summary.test_count > 5 %}<small>Показаны пять самых популярных тестов из {{ summary.test_count }}.</small>{% endif %}
+      </section>
+      <section class="panel">
+        <h3>Распределение ответов</h3>
+        {% if summary.total %}
+          <p>Доля ответов по каждому направлению</p>
+          <div class="interests">
+            <div class="ring" style="background:conic-gradient({{ summary.gradient }})">
+              <div><strong>{{ summary.total }}</strong><small>Ответов</small></div>
+            </div>
+            <ul class="legend">
+            {% for direction in summary.directions %}
+              <li><span style="background:var(--{{ direction.key }})"></span>{{ direction.label }}
+                <b>{{ direction.percent|floatformat:"-1" }}%</b>
+              </li>
+            {% endfor %}
+            </ul>
+          </div>
+        {% endif %}
+        {% if summary.excluded %}<small>Прохождений без корректных баллов — {{ summary.excluded }}. Они не входят в распределение.</small>{% endif %}
+      </section>
+    </div>
+
+    <div class="panel register" id="history">
+      <div class="report-row report-labels" aria-hidden="true">
+        <span>Ученик</span><span>Тест</span><span>Ведущие направления</span><span>Дата ({{ zone }})</span>
+      </div>
+      {% for result in results %}
+        <a class="report-row" href="{% url 'result' result.pk %}{% querystring %}">
+          <span class="person"><i class="bi bi-person"></i>{{ result.attempt.student.profile|default:"Участник" }}</span>
+          <span class="subject">{{ result.attempt.test.title }}</span>
+          <span class="leaders">{{ result.directions }}</span>
+          <time datetime="{{ result.calculated_at|date:'c' }}">{{ result.calculated_at|date:"d.m.Y" }}</time>
+          <i class="bi bi-chevron-right"></i>
+        </a>
+      {% endfor %}
+    </div>
+    {% if page.has_other_pages %}
+    <div class="spread pages">
+      {% if page.has_previous %}<a href="{% querystring page=page.previous_page_number %}#history">← Назад</a>{% endif %}
+      <span>Страница {{ page.number }} из {{ page.paginator.num_pages }}</span>
+      {% if page.has_next %}<a href="{% querystring page=page.next_page_number %}#history">Далее →</a>{% endif %}
+    </div>
+    {% endif %}
+    {% elif not filters.errors %}
+      <p class="panel empty">{% if request.GET %}По выбранным условиям результатов нет. Измените даты или сбросьте фильтры.{% else %}Когда ученики завершат тест, здесь появятся диаграммы и результаты.{% endif %}</p>
+    {% endif %}
+  </section>
 </div>
-<section class="section"><h2>Мои тесты</h2>
-  <div class="panel list">
-  {% for test in tests %}
-    <a class="line" href="{% url 'edit_test' test.pk %}"><i class="bi bi-journal-text"></i><div>{{ test.title }}<small>Вопросов — {{ test.size }}</small></div>
-    <span class="status {% if test.is_published %}on{% endif %}">{% if test.is_published %}Опубликован{% else %}Скрыт{% endif %}</span><i class="bi bi-chevron-right"></i></a>
-  {% empty %}<p>Создайте первый тест и добавьте вопросы.</p>{% endfor %}
-  </div>
-</section>
-<section class="section"><h2>Результаты учеников</h2>
-  <div class="panel list">
-    {% for result in results %}
-      <a class="line" href="{% url 'result' result.pk %}"><i class="bi bi-person"></i>
-        <div>{{ result.attempt.student.profile|default:"Участник" }}<small>{{ result.attempt.test.title }}</small></div>
-        <span class="muted">{{ result.calculated_at|date:"d.m.Y" }}</span><i class="bi bi-chevron-right"></i></a>
-    {% empty %}<p>Пока нет завершённых попыток.</p>{% endfor %}
-  </div>
-</section>
 {% endblock %}

@@ -1,10 +1,12 @@
 """Optional live browser checks. Run with manage.py test assessments.browser_checks."""
 
+from io import BytesIO
 from unittest.mock import patch
 
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core.management import call_command
 from django.test import override_settings
+from openpyxl import load_workbook
 from playwright.sync_api import expect, sync_playwright
 
 from accounts.models import User
@@ -15,6 +17,47 @@ from .models import Test as Assessment
 class BrowserChecks(StaticLiveServerTestCase):
     def assert_fits(self, page):
         self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), page.url)
+
+    def test_teacher_filters_details_and_excel(self):
+        call_command("seed_demo", verbosity=0)
+        selected = Assessment.objects.order_by("pk").first()
+        date = selected.attempts.get().result.calculated_at.date().isoformat()
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel="msedge", headless=True)
+            try:
+                page = browser.new_page()
+                page.set_default_timeout(7000)
+                page.goto(self.live_server_url + "/login/")
+                page.locator('main form[action="/demo/teacher/"] button').click()
+                rows = page.locator("a.report-row")
+                for width in (1440, 390):
+                    with self.subTest(width=width):
+                        page.set_viewport_size({"width": width, "height": 900})
+                        expect(rows).to_have_count(3)
+                        self.assert_fits(page)
+                        page.select_option("#id_test", str(selected.pk))
+                        page.fill("#id_date_from", date)
+                        page.fill("#id_date_to", date)
+                        page.get_by_role("button", name="Применить").click()
+                        expect(rows).to_have_count(1)
+                        expect(rows).to_contain_text(selected.title)
+                        expect(page.locator(".ring strong")).to_have_text("6")
+                        self.assert_fits(page)
+                        rows.click()
+                        page.get_by_role("link", name="К результатам").click()
+                        expect(page.locator("#id_test")).to_have_value(str(selected.pk))
+                        expect(page.locator("#id_date_to")).to_have_value(date)
+                        with page.expect_download() as downloaded:
+                            page.get_by_role("button", name="Скачать Excel").click()
+                        data = downloaded.value.path().read_bytes()
+                        sheet = load_workbook(BytesIO(data)).active
+                        self.assertEqual(sheet.max_row, 2)
+                        self.assertEqual(sheet["D2"].value, selected.title)
+                        self.assertEqual(sum(list(sheet.values)[1][4:8]), 6)
+                        page.get_by_role("link", name="Сбросить").click()
+                        expect(rows).to_have_count(3)
+            finally:
+                browser.close()
 
     def test_student_and_teacher(self):
         call_command("seed_demo", verbosity=0)

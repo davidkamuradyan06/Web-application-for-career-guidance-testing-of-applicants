@@ -4,6 +4,28 @@ from .models import Test
 from .services import DIRECTIONS, OPTION_COUNT, valid_weight
 
 
+class ReportFilters(forms.Form):
+    test = forms.ChoiceField(label="Тест", required=False,
+                             error_messages={"invalid_choice": "Выберите тест из списка."})
+    date_from = forms.DateField(label="Дата начала", required=False, input_formats=["%Y-%m-%d"],
+                                widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}))
+    date_to = forms.DateField(label="Дата окончания", required=False, input_formats=["%Y-%m-%d"],
+                              widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}))
+
+    def __init__(self, data, tests):
+        super().__init__(data, label_suffix="")
+        self.fields["test"].choices = [("", "Все тесты")] + [
+            (test.pk, f"{test.title} · № {test.pk}") for test in tests
+        ]
+
+    def clean(self):
+        data = super().clean()
+        start, end = data.get("date_from"), data.get("date_to")
+        if start and end and start > end:
+            self.add_error("date_to", "Конечная дата раньше начальной.")
+        return data
+
+
 class TestForm(forms.ModelForm):
     class Meta:
         model = Test

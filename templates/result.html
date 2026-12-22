@@ -2,7 +2,11 @@
 {% block title %}Результат тестирования{% endblock %}
 {% block content %}
 <section class="result">
+  {% if user.role == 'teacher' %}
+  <a class="back" href="{% url 'teacher' %}{% querystring %}#results"><i class="bi bi-arrow-left"></i> К результатам</a>
+  {% else %}
   <a class="back" href="{% url 'dashboard' %}"><i class="bi bi-arrow-left"></i> В кабинет</a>
+  {% endif %}
   <h1>Результат тестирования</h1>
   <p>{{ result.attempt.test.title }} · {{ result.calculated_at|date:"d.m.Y" }}{% if user.role == 'teacher' %} · {{ result.attempt.student.profile|default:"Участник" }}{% endif %}</p>
   {% if rows %}
