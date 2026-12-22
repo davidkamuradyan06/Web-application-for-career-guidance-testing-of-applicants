@@ -1,0 +1,70 @@
+{% extends "builder_base.html" %}
+{% block title %}Банк вопросов{% endblock %}
+{% block content %}
+<section class="builder" data-library>
+  <a class="back" href="{% if test %}{% url 'edit_test' test.pk %}{% else %}{% url 'teacher' %}{% endif %}">
+    <i class="bi bi-arrow-left"></i> {% if test %}К черновику{% else %}В кабинет{% endif %}
+  </a>
+  <div class="spread">
+    <h1>{% if archived %}Архив вопросов{% else %}Банк вопросов{% endif %}</h1>
+    {% if not archived %}<a class="btn primary" href="{% url 'bank_create' %}"><i class="bi bi-plus-lg"></i> Новый вопрос</a>{% endif %}
+  </div>
+  <div class="library-tools buttons bank-tools">
+    <input type="search" data-search placeholder="Поиск по вопросу или теме" aria-label="Поиск по вопросу или теме">
+    {% if not archived %}
+    <select data-scope aria-label="Доступ">
+      <option value="">Все доступные</option><option value="mine">Мои вопросы</option><option value="shared">Общие вопросы</option>
+    </select>
+    {% endif %}
+    {% if archived %}<a href="{% url 'bank' %}">К банку вопросов</a>
+    {% elif not test %}<a href="?archive=1"><i class="bi bi-archive"></i> Архив</a>{% endif %}
+  </div>
+  <div {% if not archived %}class="bank-layout"{% endif %}>
+    <div>
+      <div class="bank-list" data-list>
+      {% for item in items %}
+        <article class="panel bank-item" data-title="{{ item.prompt }} {{ item.topic }}" data-scope-value="{% if item.created_by_id == user.pk %}mine {% endif %}{% if item.is_shared %}shared{% endif %}">
+          <div class="bank-meta">
+            {% if item.topic %}<span>{{ item.topic }}</span>{% endif %}
+            {% if item.is_shared %}Общий{% if item.created_by_id == user.pk %} · Мой{% endif %}{% else %}Личный{% endif %}
+          </div>
+          <label class="pick">
+            {% if not archived %}<input type="checkbox" form="selection" name="questions" value="{{ item.pk }}" {% if item.pk|stringformat:"s" in selected %}checked{% endif %}>{% endif %}
+            {{ item.prompt }}
+          </label>
+          <div class="bank-actions">
+            <details>
+              <summary>Варианты ответов</summary>
+              <ol>{% for option in item.choices.all %}<li>{{ option.text }} <small>· {{ option.direction_label }}</small></li>{% endfor %}</ol>
+            </details>
+            {% if item.created_by_id == user.pk %}
+            <form method="post" action="{% url 'bank_status' item.pk %}">{% csrf_token %}
+              {% if archived %}<button name="action" value="restore">Восстановить</button>
+              {% else %}
+                <a href="{% url 'bank_edit' item.pk %}">Изменить</a>
+                <button name="action" value="archive" aria-label="В архив" title="В архив"><i class="bi bi-archive"></i></button>
+              {% endif %}
+            </form>
+            {% endif %}
+          </div>
+        </article>
+      {% empty %}
+        <p class="panel empty">{% if archived %}В архиве пока нет вопросов.{% else %}Создайте свой вопрос или сохраните его из готового теста.{% endif %}</p>
+      {% endfor %}
+      </div>
+      <p class="notice" hidden data-nothing>Ничего не найдено. Измените запрос или фильтр.</p>
+    </div>
+    {% if not archived %}
+    <form method="post" class="panel selection" id="selection">{% csrf_token %}
+      <h2>{% if test %}Добавить в тест{% else %}Собрать тест{% endif %}</h2>
+      {% if test %}<strong>{{ test.title }}</strong>
+      {% else %}<div class="field">{{ form.title.label_tag }}{{ form.title }}{{ form.title.errors }}</div>{% endif %}
+      <div class="spread"><span>Выбрано вопросов</span><b data-count aria-live="polite">0</b></div>
+      <button class="btn primary">{% if test %}Добавить в черновик{% else %}Создать черновик{% endif %}</button>
+      <p>В тест попадут копии вопросов. Их можно менять независимо от банка.</p>
+    </form>
+    <a class="btn primary to-selection" href="#selection" hidden data-jump>К выбранным вопросам <span></span> <i class="bi bi-arrow-up"></i></a>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

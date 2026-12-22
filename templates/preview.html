@@ -1,0 +1,30 @@
+{% extends 'builder_base.html' %}
+{% block title %}Предпросмотр теста{% endblock %}
+{% block content %}
+<section class="narrow builder">
+  <a class="back" href="{% url 'edit_test' test.pk %}"><i class="bi bi-arrow-left"></i> К тесту</a>
+  <div class="panel quiz" data-preview>
+    <h1>{{ test.title }}</h1><p>{{ test.description }}</p>
+    <div class="notice">Предпросмотр. Ответы не сохраняются и не попадают в отчёты.</div>
+    {% for question in questions %}
+      <div data-step>
+        <div class="spread"><b>Вопрос {{ forloop.counter }} из {{ questions|length }}</b><b>{% widthratio forloop.counter questions|length 100 %}%</b></div>
+        <progress value="{{ forloop.counter }}" max="{{ questions|length }}"></progress>
+        <fieldset>
+          <legend>{{ question.prompt }}</legend>
+          {% for choice in question.choices.all %}
+            <label class="choice"><input type="radio" name="question-{{ question.pk }}">{{ choice.text }}</label>
+          {% endfor %}
+        </fieldset>
+      </div>
+    {% empty %}
+      <p>В тесте пока нет вопросов.</p>
+    {% endfor %}
+    <div class="spread mt-3">
+      <button class="btn outline" data-prev hidden>Назад</button>
+      <button class="btn primary" data-next hidden>Далее</button>
+      <a class="btn primary" data-close href="{% url 'edit_test' test.pk %}">Закрыть просмотр</a>
+    </div>
+  </div>
+</section>
+{% endblock %}

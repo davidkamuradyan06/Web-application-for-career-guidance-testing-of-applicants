@@ -1,0 +1,64 @@
+.builder {overflow-wrap:anywhere}
+.builder [hidden],.teacher-tests [hidden] {display:none!important}
+.library-head {margin-bottom:18px}
+.library-head h2,.builder .spread h1 {margin:0}
+.library-tools {gap:12px}
+.library-tools input[type=search],.library-tools select {font-size:15px;width:auto;max-width:100%;padding:10px 14px}
+.library-tools input[type=search] {flex:1;min-width:160px}
+.library-tools a {white-space:nowrap}
+.bank-tools {margin:24px 0}
+.bank-layout {display:grid;grid-template-columns:minmax(0,1fr) 336px;gap:24px;align-items:start}
+.bank-list {display:grid;gap:14px}
+.bank-item {padding:21px 25px;border-radius:18px}
+.bank-item:has(.pick input:checked) {border-color:var(--blue);box-shadow:0 0 0 1px var(--blue)}
+.bank-meta,.bank-actions,.bank-actions form,.pick,.move,.draft-question {display:flex;gap:12px;align-items:center}
+.bank-meta {font-size:13px;color:var(--mute);flex-wrap:wrap;gap:8px}
+.bank-meta span {padding:4px 10px;border-radius:9px;color:#6030a0;background:#f3edff;font-weight:750}
+.pick {font-weight:750;cursor:pointer;font-size:18px;margin:14px 0;align-items:start}
+.pick input[type=checkbox],.bank-fields input[type=checkbox] {width:20px;height:20px;accent-color:var(--blue);flex-shrink:0;margin-top:4px;padding:0;cursor:pointer}
+.bank-fields .field:last-child {display:flex;align-items:center;gap:12px;flex-direction:row-reverse;justify-content:flex-end}
+.bank-fields .field:last-child label {margin:0;cursor:pointer}
+.bank-actions {justify-content:space-between;align-items:start;flex-wrap:wrap;font-size:14px}
+.bank-actions summary,.bank-actions button,.move button {font-weight:700;color:#006ec7}
+.bank-actions summary {line-height:32px}
+.bank-actions ol {margin:8px 0;color:var(--mute)}
+.bank-actions small {color:#6030a0}
+.to-selection {display:none}
+.bank-actions button,.move button {border:none;background:#eff6ff;padding:5px 10px;border-radius:8px}
+.bank-actions button:hover,.move button:hover {background:#d8eaff}
+.selection {position:sticky;top:22px;padding:26px;display:grid;gap:18px}
+.selection h2 {font-size:25px;margin:0}
+.selection .field,.selection p {margin:0}
+.selection p {font-size:14px}
+.selection b {background:#e6f4ff;color:#006ec7;min-width:32px;text-align:center;border-radius:9px;padding:4px}
+.draft-rows {margin:0;padding-left:23px}
+.draft-rows li {padding-left:4px}
+.draft-rows li::marker {font-weight:800;color:var(--blue)}
+.draft-rows li+li {border-top:1px solid var(--border);margin-top:18px;padding-top:18px}
+.draft-question {align-items:start;justify-content:space-between;font-weight:700}
+.question-links {font-size:14px;margin-top:9px;gap:8px 16px}
+.question-links .remove {color:#ab3444}
+.move {gap:6px}
+.move [draggable] {cursor:grab;font-size:22px;color:var(--mute)}
+.move button:disabled {opacity:.35}
+.dragging {opacity:.5}
+[data-step] .spread {font-size:14px;color:var(--blue);margin-top:26px}
+@media(max-width:900px) {
+  .bank-layout {display:flex;flex-direction:column;align-items:stretch}
+  .selection {order:-1;position:static;gap:12px}
+  .to-selection {display:flex;position:fixed;bottom:16px;left:6%;right:6%;box-shadow:0 4px 20px #172d5033;z-index:2}
+  .library-tools {width:100%}
+}
+@media(max-width:600px) {
+  .bank-item,.selection {padding:18px}
+  .pick {font-size:16px;gap:9px}
+  .library-tools input[type=search] {flex-basis:100%}
+  .library-tools select {flex:1;min-width:0}
+  .library-tools {font-size:14px}
+  .draft-question {flex-direction:column}
+  .move [draggable] {display:none}
+  .move button {padding:8px 16px}
+  .builder .buttons {gap:10px}
+  .bank-actions {gap:6px}
+  .builder .buttons .btn {flex-grow:1}
+}

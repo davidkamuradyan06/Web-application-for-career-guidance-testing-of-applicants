@@ -8,7 +8,7 @@ from django.utils import timezone
 
 from accounts.demo import DEMO_PHONES
 from accounts.models import Profile, User
-from assessments.models import Answer, Attempt, Choice, Question, Test
+from assessments.models import Answer, Attempt, BankQuestion, Choice, Question, Test
 from assessments.services import finish
 from awards.models import Award
 from awards.services import issue_document
@@ -70,7 +70,13 @@ class Command(BaseCommand):
                 raise CommandError("Конфликт с существующим аккаунтом.")
             users[role] = user
         demo_tests = []
+        seed_bank = not users["teacher"].bank_questions.exists()
         for index, (title, description, prompts) in enumerate(TESTS):
+            if seed_bank:
+                for prompt, *options in prompts:
+                    item = BankQuestion.objects.create(created_by=users["teacher"], prompt=prompt, topic=title)
+                    for number, (key, text) in enumerate(zip(DEMO_KEYS, options, strict=True), 1):
+                        item.choices.create(position=number, text=text, weights={key: 1})
             candidates = Test.objects.filter(
                 created_by=users["teacher"], title=title, attempts__student=users["student"],
                 attempts__result__isnull=False,

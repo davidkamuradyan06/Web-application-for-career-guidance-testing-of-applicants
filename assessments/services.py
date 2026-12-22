@@ -1,8 +1,9 @@
 from django.db import transaction
+from django.db.models import F
 from django.http import Http404
 from django.utils import timezone
 
-from .models import Attempt, Result, Test
+from .models import Attempt, Choice, Question, Result, Test
 
 OPTION_COUNT = 4
 
@@ -21,17 +22,54 @@ def valid_weight(weights):
     return key in DIRECTIONS and type(points) is int and points == 1
 
 
+def copy_question(source, test, position):
+    question = test.questions.create(prompt=source.prompt, position=position)
+    Choice.objects.bulk_create([
+        Choice(question=question, text=option.text, position=option.position, weights=option.weights)
+        for option in source.choices.all()
+    ])
+    return question
+
+
+def renumber_questions(test, order=None):
+    """The caller holds the draft row lock. Reject a stale or partial order."""
+    by_id = {str(q.pk): q for q in test.questions.all()}
+    if order is None:
+        order = list(by_id)
+    if len(order) != len(by_id) or set(order) != by_id.keys():
+        return False
+    questions = [by_id[key] for key in order]
+    if all(q.position == index for index, q in enumerate(questions, 1)):
+        return True
+    # Move old positions out of the target range before updating the unique keys.
+    last = max(q.position for q in questions)
+    test.questions.update(position=F("position") + last)
+    for number, question in enumerate(questions, 1):
+        question.position = number
+    Question.objects.bulk_update(questions, ["position"])
+    return True
+
+
+def question_error(question):
+    if not question.prompt.strip():
+        return "Укажите текст вопроса."
+    choices = list(question.choices.all())
+    texts = {option.text.strip().casefold() for option in choices}
+    if len(choices) != OPTION_COUNT or len(texts) != OPTION_COUNT or "" in texts:
+        return "Укажите четыре разных непустых варианта ответа."
+    if any(not valid_weight(option.weights) for option in choices):
+        return "Каждый вариант должен давать один балл по одному направлению."
+    return ""
+
+
 def publication_error(test):
     questions = list(test.questions.prefetch_related("choices"))
     if not questions:
         return "Добавьте хотя бы один вопрос."
     for number, question in enumerate(questions, 1):
-        choices = list(question.choices.all())
-        texts = {option.text.strip().casefold() for option in choices}
-        if len(choices) != OPTION_COUNT or len(texts) != OPTION_COUNT or "" in texts:
-            return f"Вопрос {number}. Укажите четыре разных непустых варианта ответа."
-        if any(not valid_weight(option.weights) for option in choices):
-            return f"Вопрос {number}. Каждый вариант должен давать один балл по одному направлению."
+        error = question_error(question)
+        if error:
+            return f"Вопрос {number}. {error}"
     return ""
 
 

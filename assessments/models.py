@@ -13,10 +13,45 @@ class Test(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="authored_tests"
     )
     is_published = models.BooleanField(default=False)
+    is_archived = models.BooleanField(default=False)
     created_at = models.DateTimeField(default=timezone.now, editable=False)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=~Q(is_archived=True, is_published=True), name="archived_test_hidden"),
+        ]
+
+    @property
+    def locked(self):
+        return self.is_archived or self.is_published or self.attempts.exists()
 
     def __str__(self):
         return self.title
+
+
+class BankQuestion(models.Model):
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="bank_questions")
+    prompt = models.TextField()
+    topic = models.CharField(max_length=100, blank=True)
+    is_shared = models.BooleanField(default=False)
+    is_archived = models.BooleanField(default=False)
+
+    def __str__(self):
+        return self.prompt
+
+
+class BankChoice(models.Model):
+    question = models.ForeignKey(BankQuestion, on_delete=models.CASCADE, related_name="choices")
+    text = models.CharField(max_length=400)
+    position = models.PositiveSmallIntegerField()
+    weights = models.JSONField()
+
+    class Meta:
+        ordering = ("position",)
+        constraints = [
+            models.UniqueConstraint(fields=["question", "position"], name="bank_choice_position_uniq"),
+            models.CheckConstraint(condition=Q(position__range=(1, 4)), name="bank_choice_position_range"),
+        ]
 
 
 class Question(models.Model):

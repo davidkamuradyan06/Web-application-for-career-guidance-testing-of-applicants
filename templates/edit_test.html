@@ -1,31 +1,79 @@
-{% extends 'base.html' %}
+{% extends 'builder_base.html' %}
 {% block title %}Управление тестом{% endblock %}
 {% block content %}
-<section class="narrow">
-  <a class="back" href="{% url 'teacher' %}"><i class="bi bi-arrow-left"></i> К списку тестов</a>
+<section class="narrow builder">
+  <a class="back" href="{% url 'teacher' %}{% if test.is_archived %}?archive=1{% endif %}"><i class="bi bi-arrow-left"></i> К списку тестов</a>
   <div class="panel">
-    {% if locked %}<h1>{{ test.title }}</h1><p>{{ test.description }}</p>
-    <div class="notice">Чтобы сохранить результаты предыдущих прохождений, редактируйте копию теста.</div>
+    {% if locked %}
+      <h1>{{ test.title }}</h1><p>{{ test.description }}</p>
+      {% if test.is_archived %}
+        <div class="notice">Тест в архиве. При восстановлении он останется скрытым от учеников.</div>
+      {% else %}
+        <div class="notice">Чтобы изменить вопросы и сохранить историю прохождений, создайте копию теста.</div>
+      {% endif %}
     {% else %}
       <h1>{% if test %}Редактировать тест{% else %}Новый тест{% endif %}</h1>
-      <form method="post">{% csrf_token %}{% include 'fields.html' %}<button class="btn primary">Сохранить черновик</button></form>
+      <form method="post" id="draft">{% csrf_token %}
+        {% include 'fields.html' %}
+        <div class="buttons">
+          <button class="btn primary">Сохранить черновик</button>
+          {% if test %}<button class="btn light" name="action" value="publish">Опубликовать</button>{% endif %}
+        </div>
+      </form>
     {% endif %}
-    {% if test %}<form method="post" class="buttons mt-3">{% csrf_token %}
-      {% if test.is_published %}
-      <button class="btn light" name="action" value="unpublish">Снять с публикации</button>
-      {% else %}
-      <button class="btn light" name="action" value="publish">Опубликовать</button>
+    {% if test %}
+    <form method="post" class="buttons mt-3">{% csrf_token %}
+      {% if test.is_archived %}
+        <button class="btn primary" name="action" value="restore">Восстановить</button>
+      {% elif test.is_published %}
+        <button class="btn light" name="action" value="unpublish">Снять с публикации</button>
+      {% elif locked %}
+        <button class="btn primary" name="action" value="publish">Опубликовать</button>
       {% endif %}
+      <a class="btn outline" href="{% url 'preview' test.pk %}"><i class="bi bi-eye"></i> Предпросмотр</a>
       <button class="btn outline" name="action" value="copy"><i class="bi bi-copy"></i> Создать копию</button>
-    </form>{% endif %}
+      {% if not test.is_archived %}
+        <button class="btn outline" name="action" value="archive"><i class="bi bi-archive"></i> В архив</button>
+      {% endif %}
+    </form>
+    {% endif %}
   </div>
   {% if test %}
-  <div class="section spread"><h2>Вопросы</h2>{% if not locked %}<a class="btn primary" href="{% url 'add_question' test.pk %}">Добавить вопрос</a>{% endif %}</div>
-  <div class="panel list">
-    {% for question in test.questions.all %}
-    <div class="line"><div>{{ forloop.counter }}. {{ question.prompt }}</div>
-      {% if not locked %}<a href="{% url 'edit_question' test.pk question.pk %}">Изменить</a>{% endif %}</div>
-    {% empty %}<p>Добавьте первый вопрос и четыре варианта ответа.</p>{% endfor %}
+  <div class="section spread library-head">
+    <h2>Вопросы</h2>
+    {% if not locked %}
+    <div class="buttons">
+      <a class="btn outline" href="{% url 'add_from_bank' test.pk %}"><i class="bi bi-collection"></i> Из банка</a>
+      <a class="btn primary" href="{% url 'add_question' test.pk %}">Добавить вопрос</a>
+    </div>
+    {% endif %}
+  </div>
+  <div class="panel" {% if not locked %}data-order{% endif %}>
+    <ol class="draft-rows">
+      {% for question in test.questions.all %}
+        <li>
+          <div class="draft-question">
+            <div>{{ question.prompt }}
+              <div class="buttons question-links">
+                {% if not locked %}<a href="{% url 'edit_question' test.pk question.pk %}">Изменить</a>{% endif %}
+                <a href="{% url 'bank_save' question.pk %}">Сохранить в банк</a>
+                {% if not locked %}<a class="remove" href="{% url 'remove_question' test.pk question.pk %}">Удалить</a>{% endif %}
+              </div>
+            </div>
+            {% if not locked %}
+            <input type="hidden" name="order" value="{{ question.pk }}" form="draft">
+            <div class="move" hidden>
+              <i draggable="true" title="Перетащить вопрос" class="bi bi-grip-vertical"></i>
+              <button type="button" data-move="up" aria-label="Выше"><i class="bi bi-arrow-up"></i></button>
+              <button type="button" data-move="down" aria-label="Ниже"><i class="bi bi-arrow-down"></i></button>
+            </div>
+            {% endif %}
+          </div>
+        </li>
+      {% endfor %}
+    </ol>
+    {% if not test.questions.exists %}<p>В тесте пока нет вопросов.</p>{% endif %}
+    {% if not locked %}<button class="btn primary mt-3" form="draft" hidden>Сохранить порядок</button>{% endif %}
   </div>
   {% endif %}
 </section>

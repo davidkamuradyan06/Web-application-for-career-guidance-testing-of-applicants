@@ -1,5 +1,3 @@
-from functools import wraps
-
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -16,26 +14,13 @@ from django.views.decorators.http import require_GET, require_POST
 from accounts.models import User
 from awards.models import Award
 from awards.services import try_issue_certificate
+from .access import student_only, teacher_only
 from .forms import QuestionForm, ReportFilters, TestForm
-from .models import Answer, Attempt, Choice, Question, Result, Test
+from .models import Answer, Attempt, Question, Result, Test
 from .reports import filtered_results, leading_directions, summarize, teacher_results
-from .services import OPTION_COUNT, breakdown, finish, leaders, publication_error, start_or_resume
-
-
-def role_required(role):
-    def decorate(view):
-        @login_required
-        @wraps(view)
-        def wrapper(request, *args, **kwargs):
-            if request.user.role != role:
-                raise PermissionDenied
-            return view(request, *args, **kwargs)
-        return wrapper
-    return decorate
-
-
-student_only = role_required(User.Role.STUDENT)
-teacher_only = role_required(User.Role.TEACHER)
+from .services import (
+    breakdown, copy_question, finish, leaders, publication_error, renumber_questions, start_or_resume,
+)
 
 
 def catalog(demo):
@@ -143,13 +128,15 @@ def download(request, serial):
 @never_cache
 def teacher(request):
     tests = request.user.authored_tests.annotate(size=Count("questions")).order_by("-created_at", "-pk")
+    archived = request.GET.get("archive") == "1"
     filters = ReportFilters(request.GET, tests)
     results = filtered_results(request.user, filters)
     page = Paginator(results, 10).get_page(request.GET.get("page"))
     for item in page.object_list:
         item.directions = leading_directions(item)
     return render(request, "teacher.html", {
-        "tests": tests, "filters": filters, "page": page, "results": page.object_list,
+        "tests": [test for test in tests if test.is_archived == archived], "archived": archived,
+        "filters": filters, "page": page, "results": page.object_list,
         "summary": summarize(results, tests), "zone": timezone.get_current_timezone_name(),
     })
 
@@ -172,16 +159,30 @@ def export_results(request):
 @transaction.atomic
 def edit_test(request, pk=None):
     test = get_object_or_404(Test.objects.select_for_update(), pk=pk, created_by=request.user) if pk else None
-    locked = test and (test.is_published or test.attempts.exists())
+    locked = test and test.locked
     form = TestForm(request.POST or None, instance=test)
     if request.method == "POST":
         action = request.POST.get("action")
-        if test and action in ("publish", "unpublish"):
-            publish = action == "publish"
-            error = publication_error(test) if publish else ""
+        if test and action in ("archive", "restore"):
+            archive = action == "archive"
+            if test.is_archived != archive:
+                test.is_archived = archive
+                test.is_published = False
+                test.save(update_fields=["is_archived", "is_published"])
+            messages.success(request, "Тест в архиве." if archive else "Тест восстановлен без публикации.")
+            return redirect("teacher")
+        if test and test.is_archived and action != "copy":
+            raise PermissionDenied
+        if test and action == "publish":
+            error = publication_error(test)
             if error:
                 messages.error(request, error)
-            elif publish != test.is_published:
+                if "title" in request.POST and not locked:
+                    return render(request, "edit_test.html", {"test": test, "locked": locked, "form": form})
+                return redirect("edit_test", test.pk)
+        if test and (action == "unpublish" or (action == "publish" and "title" not in request.POST)):
+            publish = action == "publish"
+            if publish != test.is_published:
                 test.is_published = publish
                 test.save(update_fields=["is_published"])
             return redirect("edit_test", test.pk)
@@ -189,17 +190,18 @@ def edit_test(request, pk=None):
             draft = Test.objects.create(title=test.title[:190] + " (копия)", description=test.description,
                                         created_by=request.user)
             for q in test.questions.prefetch_related("choices"):
-                new = Question.objects.create(test=draft, prompt=q.prompt, position=q.position)
-                for option in q.choices.all():
-                    Choice.objects.create(question=new, text=option.text, position=option.position, weights=option.weights)
+                copy_question(q, draft, q.position)
             return redirect("edit_test", draft.pk)
         if locked:
             raise PermissionDenied
         if form.is_valid():
+            if test and "order" in request.POST and not renumber_questions(test, request.POST.getlist("order")):
+                return HttpResponseBadRequest("Список вопросов изменился. Обновите страницу.")
             test = form.save(commit=False)
             test.created_by = request.user
+            test.is_published = bool(test.pk and action == "publish")
             test.save()
-            messages.success(request, "Черновик сохранён.")
+            messages.success(request, "Тест опубликован." if test.is_published else "Черновик сохранён.")
             return redirect("edit_test", test.pk)
     return render(request, "edit_test.html", {"test": test, "locked": locked, "form": form})
 
@@ -208,7 +210,7 @@ def edit_test(request, pk=None):
 @transaction.atomic
 def edit_question(request, pk, question_id=None):
     test = get_object_or_404(Test.objects.select_for_update(), pk=pk, created_by=request.user)
-    if test.is_published or test.attempts.exists():
+    if test.locked:
         raise PermissionDenied
     question = get_object_or_404(test.questions, pk=question_id) if question_id else None
     form = QuestionForm(request.POST or None, question=question)
@@ -219,10 +221,7 @@ def edit_question(request, pk, question_id=None):
             question = Question(test=test, position=last + 1)
         question.prompt = data["prompt"]
         question.save()
-        for i in range(1, OPTION_COUNT + 1):
-            Choice.objects.update_or_create(question=question, position=i, defaults={
-                "text": data[f"text{i}"], "weights": {data[f"key{i}"]: 1},
-            })
+        form.save_choices(question)
         return redirect("edit_test", pk)
     return render(request, "form.html", {"form": form, "test": test,
                                          "title": "Редактировать вопрос" if question else "Новый вопрос"})

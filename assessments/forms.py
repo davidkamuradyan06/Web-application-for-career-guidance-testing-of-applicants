@@ -61,3 +61,21 @@ class QuestionForm(forms.Form):
         if not self.errors and len({data[f"text{i}"].casefold() for i in range(1, OPTION_COUNT + 1)}) < OPTION_COUNT:
             raise forms.ValidationError("Укажите четыре разных варианта.")
         return data
+
+    def save_choices(self, question):
+        for i in range(1, OPTION_COUNT + 1):
+            question.choices.update_or_create(position=i, defaults={
+                "text": self.cleaned_data[f"text{i}"], "weights": {self.cleaned_data[f"key{i}"]: 1},
+            })
+
+
+class BankQuestionForm(QuestionForm):
+    topic = forms.CharField(label="Тема (необязательно)", max_length=100, required=False)
+    is_shared = forms.BooleanField(label="Разрешить другим преподавателям копировать вопрос", required=False)
+
+    def __init__(self, *args, question=None, **kwargs):
+        super().__init__(*args, question=question, **kwargs)
+        self.initial["topic"] = getattr(question, "topic", "")
+        self.initial["is_shared"] = getattr(question, "is_shared", False)
+        options = [name for i in range(1, OPTION_COUNT + 1) for name in (f"text{i}", f"key{i}")]
+        self.order_fields(["prompt", *options, "topic", "is_shared"])

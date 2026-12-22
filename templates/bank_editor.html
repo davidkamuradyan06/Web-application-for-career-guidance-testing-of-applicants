@@ -1,0 +1,15 @@
+{% extends 'builder_base.html' %}
+{% block title %}Вопрос в банке{% endblock %}
+{% block content %}
+<div class="narrow builder">
+  <a class="back" href="{% if source %}{% url 'edit_test' source.test_id %}{% else %}{% url 'bank' %}{% endif %}"><i class="bi bi-arrow-left"></i> Назад</a>
+  <div class="panel">
+    <h1>{% if item %}Изменить вопрос{% elif source %}Сохранить в банк{% else %}Новый вопрос{% endif %}</h1>
+    <p>За ответ начисляется один балл по выбранному направлению.</p>
+    <form method="post">{% csrf_token %}
+      <div class="edit-options bank-fields">{% include "fields.html" %}</div>
+      <button class="btn primary">Сохранить в банк</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

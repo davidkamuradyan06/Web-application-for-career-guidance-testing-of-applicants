@@ -1,0 +1,15 @@
+{% extends 'builder_base.html' %}
+{% block title %}Удаление вопроса{% endblock %}
+{% block content %}
+<section class="narrow builder">
+  <div class="panel">
+    <h1>Удалить вопрос из черновика?</h1>
+    <p>{{ question.prompt }}</p>
+    <p>Из теста «{{ test.title }}» исчезнут вопрос и его варианты ответов. Банк вопросов сохранится без изменений.</p>
+    <form method="post" class="buttons">{% csrf_token %}
+      <button class="btn btn-danger">Удалить вопрос</button>
+      <a class="btn outline" href="{% url 'edit_test' test.pk %}">Отмена</a>
+    </form>
+  </div>
+</section>
+{% endblock %}

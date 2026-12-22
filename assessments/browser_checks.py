@@ -18,6 +18,69 @@ class BrowserChecks(StaticLiveServerTestCase):
     def assert_fits(self, page):
         self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), page.url)
 
+    def test_build_preview_and_archive(self):
+        call_command("seed_demo", verbosity=0)
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel="msedge", headless=True)
+            try:
+                page = browser.new_page()
+                page.set_default_timeout(7000)
+                page.goto(self.live_server_url + "/login/")
+                page.locator('main form[action="/demo/teacher/"] button').click()
+                for width in (1440, 390):
+                    with self.subTest(width=width):
+                        page.set_viewport_size({"width": width, "height": 844})
+                        title = f"Конструктор {width}"
+                        page.get_by_role("link", name="Банк вопросов").click()
+                        self.assert_fits(page)
+                        items = page.locator(".bank-item:visible")
+                        expect(items).to_have_count(15)
+                        page.select_option("[data-scope]", "shared")
+                        expect(items).to_have_count(0)
+                        page.select_option("[data-scope]", "mine")
+                        items.first.get_by_role("checkbox").check()
+                        page.fill("[data-search]", "КОМАНДЕ")
+                        expect(items).to_have_count(4)
+                        items.last.get_by_role("checkbox").check()
+                        last_prompt = items.last.locator(".pick").inner_text().strip()
+                        expect(page.locator("[data-count]")).to_have_text("2")
+                        page.fill("#id_title", title)
+                        page.get_by_role("button", name="Создать черновик").click()
+                        rows = page.locator(".draft-rows li")
+                        expect(rows).to_have_count(2)
+                        self.assert_fits(page)
+                        page.fill("#id_description", "Обновлённое описание")
+                        if width > 600:
+                            rows.first.locator("[draggable]").drag_to(rows.last)
+                        else:
+                            rows.last.get_by_role("button", name="Выше").click()
+                        page.get_by_role("button", name="Сохранить порядок").click()
+                        expect(rows.first).to_contain_text(last_prompt)
+                        expect(page.locator("#id_description")).to_have_value("Обновлённое описание")
+                        page.get_by_role("link", name="Предпросмотр").click()
+                        expect(page.locator("legend:visible")).to_have_text(last_prompt)
+                        self.assert_fits(page)
+                        page.locator(".choice").first.click()
+                        page.get_by_role("button", name="Далее").click()
+                        page.get_by_role("button", name="Назад").click()
+                        expect(page.get_by_role("radio").first).to_be_checked()
+                        page.locator(".back").click()
+                        rows.first.get_by_role("link", name="Удалить").click()
+                        page.get_by_role("button", name="Удалить вопрос").click()
+                        expect(rows).to_have_count(1)
+                        page.locator('button[value="publish"]').click()
+                        expect(page.locator('button[value="unpublish"]')).to_be_visible()
+                        page.get_by_role("button", name="В архив").click()
+                        page.get_by_role("link", name="Архив").click()
+                        page.fill("[data-search]", title)
+                        expect(page.locator(".test-tile:visible")).to_have_count(1)
+                        page.locator(".test-tile:visible").click()
+                        page.get_by_role("button", name="Восстановить").click()
+                        page.select_option("[data-sort]", "oldest")
+                        expect(page.locator(".test-tile").last).to_contain_text(title)
+            finally:
+                browser.close()
+
     def test_teacher_filters_details_and_excel(self):
         call_command("seed_demo", verbosity=0)
         selected = Assessment.objects.order_by("pk").first()

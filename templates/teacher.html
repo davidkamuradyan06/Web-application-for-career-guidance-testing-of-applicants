@@ -1,7 +1,11 @@
 {% extends 'base.html' %}
 {% load static %}
 {% block title %}Кабинет преподавателя{% endblock %}
-{% block styles %}<link rel="stylesheet" href="{% static 'teacher.css' %}">{% endblock %}
+{% block styles %}
+<link rel="stylesheet" href="{% static 'teacher.css' %}">
+<link rel="stylesheet" href="{% static 'builder.css' %}">
+<script src="{% static 'builder.js' %}" defer></script>
+{% endblock %}
 {% block content %}
 <div class="teacher">
   <div class="spread teacher-header">
@@ -9,24 +13,41 @@
       <h1>Кабинет преподавателя</h1>
       <a href="{% url 'profile' %}">{{ user.profile|default:"Мой профиль" }} <i class="bi bi-pencil-square"></i></a>
     </div>
-    <a class="btn primary" href="{% url 'create_test' %}"><i class="bi bi-plus-lg"></i> Создать тест</a>
+    <div class="buttons">
+      <a class="btn outline" href="{% url 'bank' %}"><i class="bi bi-collection"></i> Банк вопросов</a>
+      <a class="btn primary" href="{% url 'create_test' %}"><i class="bi bi-plus-lg"></i> Создать тест</a>
+    </div>
   </div>
 
-  <section class="teacher-tests">
-    <h2>Мои тесты <span class="count">{{ tests|length }}</span></h2>
-    <div class="trio">
+  <section class="teacher-tests" id="tests" data-library>
+    <div class="spread library-head">
+      <h2>{% if archived %}Архив тестов{% else %}Мои тесты{% endif %} <span class="count">{{ tests|length }}</span></h2>
+      <div class="buttons library-tools">
+        {% if tests %}
+        <input type="search" data-search placeholder="Поиск теста" aria-label="Поиск теста">
+        <select data-sort aria-label="Сортировка тестов">
+          <option value="recent">Сначала новые</option><option value="oldest">Сначала старые</option>
+          <option value="title">По названию</option>
+        </select>
+        {% endif %}
+        {% if archived %}<a href="{% querystring archive=None %}#tests">Мои тесты</a>
+        {% else %}<a href="{% querystring archive=1 %}#tests"><i class="bi bi-archive"></i> Архив</a>{% endif %}
+      </div>
+    </div>
+    <div class="trio" data-list>
     {% for test in tests %}
-      <a class="panel test-tile" href="{% url 'edit_test' test.pk %}">
+      <a class="panel test-tile" data-title="{{ test.title }}" href="{% url 'edit_test' test.pk %}">
         <i class="icon bi bi-journal-text"></i>
         <div><strong>{{ test.title }}</strong>
-          <small><span class="test-state {% if test.is_published %}published{% endif %}">{% if test.is_published %}Опубликован{% else %}Скрыт{% endif %}</span> · Вопросов — {{ test.size }}</small>
+          <small><span class="test-state {% if test.is_published %}published{% endif %}">{% if archived %}В архиве{% elif test.is_published %}Опубликован{% else %}Скрыт{% endif %}</span> · Вопросов — {{ test.size }}</small>
         </div>
         <i class="bi bi-chevron-right"></i>
       </a>
     {% empty %}
-      <p class="panel empty">Создайте первый тест, добавьте вопросы и опубликуйте его для учеников.</p>
+      <p class="panel empty">{% if archived %}В архиве пока нет тестов.{% else %}Создайте тест вручную или выберите вопросы в банке.{% endif %}</p>
     {% endfor %}
     </div>
+    <p class="notice" hidden data-nothing>Тестов по этому запросу нет.</p>
   </section>
 
   <section class="section" id="results">
@@ -39,6 +60,7 @@
       {% endif %}
     </div>
     <form class="filters" id="report-filters" method="get" action="{% url 'teacher' %}#results">
+      {% if archived %}<input type="hidden" name="archive" value="1">{% endif %}
       {% for field in filters %}
         <div class="field">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>
       {% endfor %}
