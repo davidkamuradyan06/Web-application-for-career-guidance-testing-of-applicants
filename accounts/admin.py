@@ -1,18 +1,8 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
-from django.contrib.auth.forms import AdminUserCreationForm, UserChangeForm
+from django.contrib.auth.forms import UserChangeForm
 
 from .models import Profile, User
-from .phones import normalize_phone
-
-
-class UserCreationForm(AdminUserCreationForm):
-    class Meta(AdminUserCreationForm.Meta):
-        model = User
-        fields = ("phone",)
-
-    def clean_phone(self):
-        return normalize_phone(self.cleaned_data["phone"])
 
 
 class PhoneUserChangeForm(UserChangeForm):
@@ -20,13 +10,22 @@ class PhoneUserChangeForm(UserChangeForm):
         model = User
         fields = "__all__"
 
-    def clean_phone(self):
-        return normalize_phone(self.cleaned_data["phone"])
+    def clean(self):
+        data = super().clean()
+        if (data.get("role") == User.Role.ADMIN) != bool(data.get("is_staff")):
+            self.add_error("is_staff", "Доступ к админке требуется только для роли администратора.")
+        if data.get("is_superuser") and not data.get("is_staff"):
+            self.add_error("is_superuser", "Суперпользователю нужен доступ к админке.")
+        if self.instance.is_demo and (data.get("is_staff") or data.get("role") != self.instance.role):
+            self.add_error("role", "Роль демо-пользователя менять нельзя.")
+        if (not self.instance.phone_verified_at and data.get("role") != self.instance.role
+                and data.get("role") in (User.Role.TEACHER, User.Role.ADMIN)):
+            self.add_error("role", "Сначала пользователь должен подтвердить телефон.")
+        return data
 
 
 @admin.register(User)
 class UserAdmin(DjangoUserAdmin):
-    add_form = UserCreationForm
     form = PhoneUserChangeForm
     list_display = ("phone", "role", "is_active", "is_staff", "phone_verified_at")
     list_filter = ("role", "is_demo", "is_active", "is_staff", "is_superuser")
@@ -38,12 +37,9 @@ class UserAdmin(DjangoUserAdmin):
         ("Доступ", {"fields": ("role", "is_active", "is_staff", "is_superuser", "groups", "user_permissions")}),
         ("Даты", {"fields": ("last_login", "date_joined")}),
     )
-    add_fieldsets = ((None, {"classes": ("wide",), "fields": ("phone", "password1", "password2")}),)
 
-    def get_readonly_fields(self, request, obj=None):
-        if obj is None:
-            return ("phone_verified_at", "last_login", "date_joined")
-        return super().get_readonly_fields(request, obj)
+    def has_add_permission(self, request):
+        return False
 
 
 admin.site.site_header = "ПрофТест · СГУГиТ"

@@ -55,8 +55,9 @@ class AccountTests(TestCase):
 
 @override_settings(DEBUG=True, SMS_BACKEND="console", SMS_CODE_SECRET="local-test")
 class RegistrationTests(TestCase):
+    @patch("accounts.verification.get_sms_gateway")
     @patch("accounts.verification.secrets.randbelow", return_value=123456)
-    def test_registration_and_expired_code(self, random_code):
+    def test_registration_and_expired_code(self, random_code, gateway):
         phone = "+12025550134"
         data = {"phone": phone, "password": "Password-32-example", "repeat": "Password-32-example"}
         self.assertRedirects(self.client.post("/register/", data), "/verify/")
@@ -66,9 +67,13 @@ class RegistrationTests(TestCase):
         self.assertRedirects(self.client.post("/verify/", {"code": "123456"}), "/login/")
         self.assertTrue(User.objects.get(phone=phone).check_password(data["password"]))
         PhoneChallenge.objects.update(created_at=timezone.now() - timedelta(minutes=10))
-        self.client.post("/reset/", dict(data, password="Another-password-42", repeat="Another-password-42"))
-        PhoneChallenge.objects.filter(used_at=None).update(
+        reset = self.client.post("/reset/", dict(data, password="Another-password-42", repeat="Another-password-42"))
+        self.assertRedirects(reset, "/verify/")
+        self.assertEqual(gateway.return_value.send_code.call_count, 2)
+        active = PhoneChallenge.objects.get(used_at=None, purpose=PhoneChallenge.Purpose.RESET_PASSWORD)
+        self.assertEqual(str(active.pk), self.client.session["pending"]["id"])
+        PhoneChallenge.objects.filter(pk=active.pk).update(
             created_at=timezone.now() - timedelta(minutes=10), expires_at=timezone.now() - timedelta(minutes=1)
         )
-        self.client.post("/verify/", {"code": "123456"})
+        self.assertContains(self.client.post("/verify/", {"code": "123456"}), "Срок действия кода")
         self.assertTrue(User.objects.get(phone=phone).check_password(data["password"]))

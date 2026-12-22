@@ -42,7 +42,8 @@ class DemoTests(TestCase):
         for question in test.questions.all():
             url = response.url
             data = {"choice": question.choices.first().pk}
-            response = self.client.post(url, data)
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(url, data)
         self.assertEqual(self.client.post(url, data).url, response.url)
         self.assertEqual(Result.objects.count(), 4)
         self.assertEqual(Award.objects.count(), 5)

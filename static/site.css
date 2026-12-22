@@ -121,6 +121,7 @@ input::placeholder {color:#8694a7}
 .line div {flex:1;overflow-wrap:anywhere}
 .line:hover {color:var(--blue)}
 .line small {display:block;font-weight:500;margin-top:4px}
+.list form.line div {flex-basis:260px}
 .line i {font-size:19px;color:var(--blue)}
 .list>p {margin:20px 0}
 .status {background:#edf1f8;color:#566884;border-radius:12px;padding:4px 10px;font-size:13px}

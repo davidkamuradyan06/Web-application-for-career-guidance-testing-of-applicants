@@ -11,7 +11,11 @@
       <form method="post">{% csrf_token %}{% include 'fields.html' %}<button class="btn primary">Сохранить черновик</button></form>
     {% endif %}
     {% if test %}<form method="post" class="buttons mt-3">{% csrf_token %}
-      <button class="btn light" name="action" value="toggle">{% if test.is_published %}Снять с публикации{% else %}Опубликовать{% endif %}</button>
+      {% if test.is_published %}
+      <button class="btn light" name="action" value="unpublish">Снять с публикации</button>
+      {% else %}
+      <button class="btn light" name="action" value="publish">Опубликовать</button>
+      {% endif %}
       <button class="btn outline" name="action" value="copy"><i class="bi bi-copy"></i> Создать копию</button>
     </form>{% endif %}
   </div>

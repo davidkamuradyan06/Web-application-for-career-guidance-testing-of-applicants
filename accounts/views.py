@@ -8,11 +8,11 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_POST
 
+from assessments.services import start_or_resume
+from .demo import DEMO_PHONES
 from .forms import CodeForm, LoginForm, PasswordForm, ProfileForm
 from .models import PhoneChallenge, User
 from .verification import confirm, issue
-
-DEMO_PHONES = {"student": "+12025550121", "teacher": "+12025550122"}
 
 
 def ui_settings(request):
@@ -28,8 +28,7 @@ def demo(request, role):
     login(request, user)
     test_id = request.POST.get("test", "")
     if role == "student" and test_id.isdecimal() and len(test_id) <= 18:
-        from assessments.views import start
-        return start(request, int(test_id))
+        return redirect("take", *start_or_resume(user, int(test_id)))
     return redirect("dashboard")
 
 
@@ -49,9 +48,12 @@ def access(request, mode):
     if mode == "verify" and request.method == "POST" and "resend" in request.POST:
         form = CodeForm()
         try:
-            pending["id"] = issue(pending["phone"], pending["purpose"])
+            pending["id"], warning = issue(pending["phone"], pending["purpose"])
             request.session["pending"] = pending
-            messages.success(request, "Новый код создан.")
+            if warning:
+                messages.error(request, warning)
+            else:
+                messages.success(request, "Новый код создан.")
             return redirect("verify")
         except ValueError as exc:
             messages.error(request, str(exc))
@@ -75,12 +77,14 @@ def access(request, mode):
             purpose = (PhoneChallenge.Purpose.REGISTER if mode == "register"
                        else PhoneChallenge.Purpose.RESET_PASSWORD)
             try:
-                challenge_id = issue(data["phone"], purpose)
+                challenge_id, warning = issue(data["phone"], purpose)
             except ValueError as exc:
                 form.add_error(None, str(exc))
             else:
                 request.session["pending"] = {"id": challenge_id, "phone": data["phone"],
                                               "purpose": purpose, "hash": make_password(data["password"])}
+                if warning:
+                    messages.error(request, warning)
                 return redirect("verify")
     return render(request, "access.html", {"mode": mode, "form": form, "title": titles[mode],
                                             "last_digits": pending["phone"][-4:] if pending else ""})

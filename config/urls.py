@@ -17,6 +17,7 @@ urlpatterns = [
     path("tests/<int:pk>/start/", views.start, name="start"),
     path("attempts/<int:pk>/<int:position>/", views.take, name="take"),
     path("results/<int:pk>/", views.result, name="result"),
+    path("results/<int:pk>/certificate/", views.retry_certificate, name="retry_certificate"),
     path("awards/<uuid:serial>/", views.download, name="download"),
     path("teacher/", views.teacher, name="teacher"),
     path("teacher/create/", views.edit_test, name="create_test"),

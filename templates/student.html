@@ -11,6 +11,18 @@
   </div>
 </section>
 {% if not user.profile %}<p class="notice">Заполни имя и фамилию в профиле перед тестированием, чтобы получить именной сертификат.</p>{% endif %}
+{% if hidden_attempts %}
+<section class="section"><h2>Начатые тесты</h2>
+  <div class="panel list">
+    {% for attempt in hidden_attempts %}
+    <form class="line flex-wrap" method="post" action="{% url 'start' attempt.test_id %}">{% csrf_token %}
+      <div>{{ attempt.test.title }}<small>Тест снят с публикации. Можно завершить начатую попытку.</small></div>
+      <button class="btn light">Продолжить</button>
+    </form>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
 <section class="section"><h2>Доступные тесты</h2>{% include 'catalog.html' %}</section>
 <div class="two section">
   <section><h2>История тестирований</h2>

@@ -1,19 +1,38 @@
+import logging
 from io import BytesIO
 
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.pdfbase import pdfmetrics
-from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfbase.ttfonts import TTFError, TTFont
 from reportlab.pdfgen.canvas import Canvas
 
+from assessments.models import Result
 from .models import Award
 
+logger = logging.getLogger(__name__)
 
+
+def try_issue_certificate(result):
+    try:
+        return issue_document(result)
+    except (TTFError, OSError, ValueError):
+        logger.warning("Certificate generation failed for result %s", result.pk)
+        return None
+
+
+@transaction.atomic
 def issue_document(result, kind=Award.Kind.CERTIFICATE):
+    # Serialize first issuance and retries even when there is no award row yet.
+    result = Result.objects.select_for_update().get(pk=result.pk)
     student = result.attempt.student
     if kind == Award.Kind.DIPLOMA and not (settings.DEBUG and student.is_demo):
         raise ValueError("Диплом доступен только как демонстрационный образец.")
+    existing = result.awards.filter(kind=kind).first()
+    if existing:
+        return existing
     profile = getattr(student, "profile", None)
     recipient = str(profile) if profile else "Участник тестирования"
     title = "Диплом" if kind == Award.Kind.DIPLOMA else "Сертификат участника"

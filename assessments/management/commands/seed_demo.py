@@ -3,16 +3,18 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
-from django.db import transaction
+from django.db import connection, transaction
 from django.utils import timezone
 
+from accounts.demo import DEMO_PHONES
 from accounts.models import Profile, User
-from accounts.views import DEMO_PHONES
 from assessments.models import Answer, Attempt, Choice, Question, Test
-from assessments.services import DIRECTIONS, finish
+from assessments.services import finish
 from awards.models import Award
 from awards.services import issue_document
 
+
+DEMO_KEYS = ("tech", "science", "design", "people")
 
 TESTS = [
     ("Профессия по интересам", "Определи, какие занятия увлекают тебя больше всего.", [
@@ -39,6 +41,13 @@ TESTS = [
 ]
 
 
+def matches_demo(test, prompts):
+    return [
+        (question.prompt, *(choice.text for choice in question.choices.all()))
+        for question in test.questions.all()
+    ] == prompts
+
+
 class Command(BaseCommand):
     help = "Создать демонстрационные аккаунты, тесты и результаты для локального показа"
 
@@ -46,6 +55,9 @@ class Command(BaseCommand):
     def handle(self, **options):
         if not settings.DEBUG:
             raise CommandError("Демонстрация доступна только при DEBUG=True.")
+        # Two simultaneous runs must not create two sets of demo records.
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended('proftest.seed_demo', 0))")
         users = {}
         for role, first, last in [("teacher", "Елена", "Волкова"), ("student", "Алексей", "Соколов")]:
             phone = DEMO_PHONES[role]
@@ -57,13 +69,22 @@ class Command(BaseCommand):
             if not user.is_demo or user.role != role or user.is_staff or user.is_superuser:
                 raise CommandError("Конфликт с существующим аккаунтом.")
             users[role] = user
+        demo_tests = []
         for index, (title, description, prompts) in enumerate(TESTS):
-            test, created = Test.objects.get_or_create(
-                created_by=users["teacher"], title=title,
-                defaults={"description": description, "is_published": True},
-            )
-            if not created:
+            candidates = Test.objects.filter(
+                created_by=users["teacher"], title=title, attempts__student=users["student"],
+                attempts__result__isnull=False,
+            ).distinct().prefetch_related("questions__choices")
+            matches = [test for test in candidates if matches_demo(test, prompts)]
+            if len(matches) > 1 or (not matches and candidates):
+                self.stderr.write(self.style.WARNING(f"Неоднозначный набор «{title}». Оставлен без изменений."))
                 continue
+            if matches:
+                demo_tests.append(matches[0])
+                continue
+            test = Test.objects.create(created_by=users["teacher"], title=title,
+                                       description=description, is_published=True)
+            demo_tests.append(test)
             end = timezone.now() - timedelta(days=index + 1)
             attempt = Attempt.objects.create(student=users["student"], test=test,
                                              started_at=end - timedelta(minutes=3))
@@ -71,13 +92,14 @@ class Command(BaseCommand):
                 question = Question.objects.create(test=test, position=number, prompt=prompt)
                 choices = [
                     Choice.objects.create(question=question, position=i, text=text, weights={key: 1})
-                    for i, (key, text) in enumerate(zip(DIRECTIONS, options), 1)
+                    for i, (key, text) in enumerate(zip(DEMO_KEYS, options, strict=True), 1)
                 ]
                 selected = (index + (number if number <= 2 else 0)) % 4
                 Answer.objects.create(attempt=attempt, question=question, choice=choices[selected])
-            finish(attempt, end)
-        sample = Attempt.objects.filter(student=users["student"], test__created_by=users["teacher"],
+            issue_document(finish(attempt, end))
+        sample = Attempt.objects.filter(student=users["student"], test__in=demo_tests,
                                         result__isnull=False).order_by("pk").first()
-        if sample and not sample.result.awards.filter(kind=Award.Kind.DIPLOMA).exists():
+        if sample and not Award.objects.filter(result__attempt__student=users["student"],
+                                               kind=Award.Kind.DIPLOMA).exists():
             issue_document(sample.result, Award.Kind.DIPLOMA)
         self.stdout.write(self.style.SUCCESS("Демонстрационные данные готовы."))

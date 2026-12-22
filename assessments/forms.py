@@ -1,7 +1,7 @@
 from django import forms
 
 from .models import Test
-from .services import DIRECTIONS
+from .services import DIRECTIONS, OPTION_COUNT, valid_weight
 
 
 class TestForm(forms.ModelForm):
@@ -20,17 +20,22 @@ class QuestionForm(forms.Form):
         choices = {choice.position: choice for choice in question.choices.all()} if question else {}
         if question:
             self.initial["prompt"] = question.prompt
-        for i, direction in enumerate(DIRECTIONS, 1):
+        directions = list(DIRECTIONS)
+        options = [(key, info[0]) for key, info in DIRECTIONS.items()]
+        for i in range(1, OPTION_COUNT + 1):
             choice = choices.get(i)
+            direction = directions[(i - 1) % len(directions)]
+            if choice:
+                direction = next(iter(choice.weights)) if valid_weight(choice.weights) else ""
             self.fields[f"text{i}"] = forms.CharField(label=f"Вариант {i}", max_length=400,
                                                      initial=choice.text if choice else "")
             self.fields[f"key{i}"] = forms.ChoiceField(
-                label=f"Направление {i}", choices=[(key, info[0]) for key, info in DIRECTIONS.items()],
-                initial=next(iter(choice.weights), direction) if choice else direction,
+                label=f"Направление {i}", choices=[("", "Выберите направление"), *options],
+                initial=direction,
             )
 
     def clean(self):
         data = super().clean()
-        if not self.errors and len({data[f"text{i}"].casefold() for i in range(1, 5)}) < 4:
+        if not self.errors and len({data[f"text{i}"].casefold() for i in range(1, OPTION_COUNT + 1)}) < OPTION_COUNT:
             raise forms.ValidationError("Укажите четыре разных варианта.")
         return data
