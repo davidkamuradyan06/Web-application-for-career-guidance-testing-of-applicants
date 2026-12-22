@@ -5,7 +5,7 @@ from django.utils import timezone
 
 from awards.models import Award
 
-from .models import Answer, Attempt, Choice, Question, Result, Test
+from .models import Answer, Attempt, Choice, Question, Result, Test as Assessment
 
 
 class AssessmentSchemaTests(TestCase):
@@ -13,7 +13,7 @@ class AssessmentSchemaTests(TestCase):
         user_model = get_user_model()
         teacher = user_model.objects.create_user("+79000000001", role=user_model.Role.TEACHER)
         student = user_model.objects.create_user("+79000000002")
-        test = Test.objects.create(title="Демонстрационный тест", created_by=teacher)
+        test = Assessment.objects.create(title="Демонстрационный тест", created_by=teacher)
         question = Question.objects.create(test=test, prompt="Вопрос", position=1)
         choice = Choice.objects.create(question=question, text="Вариант", position=1, weights={"scale": 1})
         attempt = Attempt.objects.create(student=student, test=test)

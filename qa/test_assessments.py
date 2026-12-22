@@ -1,0 +1,169 @@
+import pytest
+from django.core.exceptions import ValidationError
+from django.test import Client
+from django.urls import reverse
+from django.utils import timezone
+
+from accounts.models import Profile, User
+from assessments.models import Answer, Attempt, Result, Test as Assessment
+from awards.models import Award
+from awards.services import issue_document
+
+
+@pytest.fixture
+def teacher(db):
+    return User.objects.create_user(
+        "+12025550166", role=User.Role.TEACHER, phone_verified_at=timezone.now()
+    )
+
+
+@pytest.fixture
+def student(db):
+    user = User.objects.create_user("+12025550167", phone_verified_at=timezone.now())
+    Profile.objects.create(user=user, first_name="Иван", last_name="Тестов")
+    return user
+
+
+@pytest.fixture
+def published(teacher):
+    client = Client()
+    client.force_login(teacher)
+    created = client.post(reverse("create_test"), {"title": "Проверка интересов"})
+    test = Assessment.objects.get(created_by=teacher)
+    assert created.url == reverse("edit_test", args=[test.pk])
+    url = reverse("add_question", args=[test.pk])
+    data = {}
+    for number, direction in enumerate(("tech", "science", "design", "people"), 1):
+        data[f"text{number}"] = f"Вариант {number}"
+        data[f"key{number}"] = direction
+    for prompt in ("Первый вопрос", "Второй вопрос"):
+        response = client.post(url, dict(data, prompt=prompt))
+        assert response.url == created.url
+    client.post(created.url, {"action": "publish"})
+    test.refresh_from_db()
+    assert test.is_published
+    return test
+
+
+def test_repeated_option_text_is_rejected(client, teacher):
+    draft = Assessment.objects.create(title="Черновик", created_by=teacher)
+    client.force_login(teacher)
+    data = {"prompt": "Как провести вечер?"}
+    for number, text in enumerate(("Собрать робота", "Читать", "Рисовать", " ЧИТАТЬ "), 1):
+        data[f"text{number}"] = text
+        data[f"key{number}"] = "design"
+    response = client.post(reverse("add_question", args=[draft.pk]), data)
+    assert "Укажите четыре разных варианта" in response.content.decode()
+    assert not draft.questions.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_result_certificate_and_teacher_scope(client, published, student):
+    client.force_login(student)
+    first, last = published.questions.all()
+    start = client.post(reverse("start", args=[published.pk]))
+    step = client.post(start.url, {"choice": first.choices.get(position=3).pk})
+    page = client.post(step.url, {"choice": last.choices.get(position=3).pk}, follow=True)
+    item = Result.objects.get()
+    assert item.scores == {"tech": 0, "design": 2, "science": 0, "people": 0}
+    assert [row["label"] for row in page.context["leaders"]] == ["Творчество"]
+    certificate = Award.objects.get(result=item)
+    assert certificate.recipient_name == "Тестов Иван"
+    url = reverse("download", args=[certificate.serial])
+    download = client.get(url)
+    assert download.status_code == 200
+    assert download["Content-Type"] == "application/pdf"
+    assert download.content.startswith(b"%PDF")
+    assert download.content == bytes(certificate.pdf)
+    with pytest.raises(ValueError):
+        issue_document(item, Award.Kind.DIPLOMA)
+    assert Award.objects.count() == 1
+
+    details = reverse("result", args=[item.pk])
+    client.force_login(published.created_by)
+    assert item in client.get(reverse("teacher")).context["results"]
+    assert client.get(details).status_code == 200
+    assert client.get(url).status_code == 403
+    client.force_login(User.objects.create_user(
+        "+12025550168", role=User.Role.TEACHER, phone_verified_at=timezone.now()
+    ))
+    assert item not in client.get(reverse("teacher")).context["results"]
+    assert client.get(details).status_code == 404
+    assert client.get(reverse("edit_test", args=[published.pk])).status_code == 404
+
+
+def test_blank_or_unrelated_answer_and_skipped_question(client, published, student):
+    first, last = published.questions.all()
+    client.force_login(student)
+    start = client.post(reverse("start", args=[published.pk]))
+    attempt = Attempt.objects.get()
+    second_choice = last.choices.first()
+    for payload in ({}, {"choice": second_choice.pk}):
+        response = client.post(start.url, payload)
+        assert "Выбери один из вариантов ответа" in response.content.decode()
+        assert not attempt.answers.exists()
+    last_url = reverse("take", args=[attempt.pk, last.position])
+    skipped = client.post(last_url, {"choice": second_choice.pk})
+    assert skipped.url == start.url
+    assert attempt.answers.count() == 1
+    assert not Result.objects.exists()
+    assert not Award.objects.exists()
+
+
+def test_answer_model_checks_links(published, student):
+    first, last = published.questions.all()
+    attempt = Attempt.objects.create(student=student, test=published)
+    answer = Answer(attempt=attempt, question=first, choice=last.choices.first())
+    with pytest.raises(ValidationError) as error:
+        answer.full_clean()
+    assert "choice" in error.value.message_dict
+    another = Assessment.objects.create(title="Другой тест", created_by=published.created_by)
+    attempt.test = another
+    answer.choice = first.choices.first()
+    with pytest.raises(ValidationError) as error:
+        answer.full_clean()
+    assert "question" in error.value.message_dict
+
+
+def test_demo_and_ordinary_catalogs_do_not_mix(client, published, student, settings):
+    settings.DEBUG = True
+    demo = User.objects.create_user(
+        "+12025550169", role=User.Role.TEACHER, phone_verified_at=timezone.now(), is_demo=True
+    )
+    demo_test = Assessment.objects.create(title="Демо", created_by=demo, is_published=True)
+    question = demo_test.questions.create(position=1, prompt="Пример")
+    for number, direction in enumerate(("tech", "science", "design", "people"), 1):
+        question.choices.create(text=str(number), position=number, weights={direction: 1})
+    anonymous = client.get(reverse("home"))
+    assert list(anonymous.context["tests"]) == [demo_test]
+    client.force_login(student)
+    page = client.get(reverse("home"))
+    assert published in page.context["tests"]
+    assert demo_test not in page.context["tests"]
+    assert client.post(reverse("start", args=[demo_test.pk])).status_code == 404
+    assert not Attempt.objects.exists()
+
+
+def test_published_questions_are_locked_even_for_the_author(client, published):
+    client.force_login(published.created_by)
+    question = published.questions.first()
+    url = reverse("edit_question", args=[published.pk, question.pk])
+    assert client.get(url).status_code == 403
+    assert client.post(url, {"prompt": "Замена"}).status_code == 403
+    question.refresh_from_db()
+    assert question.prompt == "Первый вопрос"
+
+
+def test_changed_weights_during_attempt_keep_answers_without_a_result(client, published, student):
+    first, last = published.questions.all()
+    client.force_login(student)
+    start = client.post(reverse("start", args=[published.pk]))
+    step = client.post(start.url, {"choice": first.choices.first().pk})
+    # Simulate an inconsistent import outside the teacher's editor.
+    first.choices.update(weights={})
+    page = client.post(step.url, {"choice": last.choices.first().pk}, follow=True)
+    assert "Ответы сохранены" in page.content.decode()
+    assert Attempt.objects.get().submitted_at is None
+    assert Answer.objects.count() == 2
+    assert not Result.objects.exists()
+    assert not Award.objects.exists()

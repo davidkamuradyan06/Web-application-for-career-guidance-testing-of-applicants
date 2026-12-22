@@ -1,0 +1,23 @@
+[run]
+branch = True
+source =
+    accounts
+    assessments
+    awards
+omit =
+    */migrations/*
+    */tests.py
+    */test_*.py
+    */*_test.py
+    */browser_checks.py
+
+[report]
+precision = 2
+show_missing = True
+
+[html]
+directory = artifacts/qa/html
+title = ПрофТест СГУГиТ — покрытие серверного кода
+
+[json]
+output = artifacts/qa/coverage.json
