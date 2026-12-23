@@ -17,8 +17,8 @@ from awards.models import Award
 from awards.services import try_issue_certificate
 from .access import student_only, teacher_only
 from .forms import QuestionForm, ReportFilters, TestForm
-from .models import Answer, Attempt, Question, Result, Test
-from .reports import filtered_results, leading_directions, summarize, teacher_results
+from .models import Answer, Attempt, Question, Test
+from .reports import filtered_results, leading_directions, student_results, summarize, teacher_results
 from .revisions import conflict, current_revision, stale_draft
 from .services import (
     breakdown, copy_question, finish, leaders, publication_error, renumber_questions, start_or_resume,
@@ -37,13 +37,15 @@ def home(request):
 
 
 @student_only
+@never_cache
 def student(request):
     attempts = request.user.attempts.filter(submitted_at=None, test__created_by__is_demo=request.user.is_demo)
-    results = Result.objects.filter(attempt__student=request.user).select_related("attempt__test").order_by("-calculated_at")
-    awards = Award.objects.filter(result__attempt__student=request.user).select_related(
+    results = student_results(request.user)
+    awards = Award.objects.filter(result__in=results).select_related(
         "result__attempt__test").defer("pdf").order_by("-issued_at")
     return render(request, "student.html", {
-        "tests": catalog(request.user.is_demo), "results": results, "awards": awards,
+        "tests": catalog(request.user.is_demo), "awards": awards,
+        "results": results.select_related("attempt__test").order_by("-calculated_at", "-pk"),
         "started": list(attempts.values_list("test_id", flat=True)),
         "hidden_attempts": attempts.filter(test__is_published=False).select_related("test"),
     })
@@ -96,11 +98,14 @@ def take(request, pk, position):
 
 
 @login_required
+@never_cache
 def result(request, pk):
     if request.user.role == User.Role.TEACHER:
         results = teacher_results(request.user)
+    elif request.user.role == User.Role.STUDENT:
+        results = student_results(request.user).select_related("attempt__test")
     else:
-        results = Result.objects.select_related("attempt__test").filter(attempt__student=request.user)
+        raise PermissionDenied
     item = get_object_or_404(results, pk=pk)
     rows = breakdown(item)
     return render(request, "result.html", {"result": item, "rows": rows, "leaders": leaders(rows),
@@ -110,7 +115,7 @@ def result(request, pk):
 @student_only
 @require_POST
 def retry_certificate(request, pk):
-    item = get_object_or_404(Result, pk=pk, attempt__student=request.user, attempt__submitted_at__isnull=False)
+    item = get_object_or_404(student_results(request.user), pk=pk)
     if not try_issue_certificate(item):
         messages.error(request, "Пока не удалось создать сертификат. Попробуй позже.")
     return redirect("result", item.pk)
@@ -118,7 +123,7 @@ def retry_certificate(request, pk):
 
 @student_only
 def download(request, serial):
-    award = get_object_or_404(Award, serial=serial, result__attempt__student=request.user)
+    award = get_object_or_404(Award, serial=serial, result__in=student_results(request.user))
     response = HttpResponse(bytes(award.pdf), content_type="application/pdf")
     response["Content-Disposition"] = f'attachment; filename="{award.kind}-{serial}.pdf"'
     response["Cache-Control"] = "private, no-store"

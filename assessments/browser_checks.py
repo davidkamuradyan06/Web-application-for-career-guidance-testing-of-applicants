@@ -1,4 +1,4 @@
-"""Optional live browser checks. Run with manage.py test assessments.browser_checks."""
+"""Optional live browser checks. Run with python -m pytest -q assessments/browser_checks.py."""
 
 from io import BytesIO
 from unittest.mock import patch
@@ -6,6 +6,7 @@ from unittest.mock import patch
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core.management import call_command
 from django.test import override_settings
+from django.urls import reverse
 from openpyxl import load_workbook
 from playwright.sync_api import expect, sync_playwright
 
@@ -17,6 +18,52 @@ from .models import Test as Assessment
 class BrowserChecks(StaticLiveServerTestCase):
     def assert_fits(self, page):
         self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), page.url)
+
+    def test_pages_reflow_with_long_content(self):
+        call_command("seed_demo", verbosity=0)
+        exam = Assessment.objects.order_by("pk").first()
+        exam.title = "Профориентация" * 12
+        exam.save()
+        question = exam.questions.first()
+        question.prompt = "Направление" * 16
+        question.save()
+        question.choices.filter(position=1).update(text="Вариант" * 40)
+        pupil = User.objects.get(is_demo=True, role=User.Role.STUDENT)
+        pupil.profile.first_name = "Пример" * 15
+        pupil.profile.save()
+        attempt = pupil.attempts.create(test=exam)
+        result = exam.attempts.get(submitted_at__isnull=False).result
+        pages = {
+            None: ["home", "login", "register", "reset", "assistant"],
+            "student": ["student", "profile", ("take", attempt.pk, question.position), ("result", result.pk)],
+            "teacher": ["teacher", "bank", "bank_create", "create_test", ("edit_test", exam.pk),
+                        ("preview", exam.pk), ("result", result.pk)],
+        }
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel="msedge", headless=True)
+            try:
+                for role, routes in pages.items():
+                    page = browser.new_page()
+                    page.set_default_timeout(7000)
+                    if role:
+                        page.goto(self.live_server_url + "/login/")
+                        page.locator(f'main form[action="/demo/{role}/"] button').click()
+                        page.wait_for_url(f"**/{role}/")
+                    for route in routes:
+                        name, *args = (route,) if isinstance(route, str) else route
+                        response = page.goto(self.live_server_url + reverse(name, args=args))
+                        self.assertEqual(response.status, 200)
+                        self.assertIsNone(response.request.redirected_from)
+                        for width in (1440, 1024, 768, 390, 320):
+                            with self.subTest(role=role, page=name, width=width):
+                                page.set_viewport_size({"width": width, "height": 860})
+                                page.evaluate("document.fonts.ready")
+                                self.assert_fits(page)
+                                overflow = page.locator("main").evaluate("box => box.scrollWidth - box.clientWidth")
+                                self.assertLessEqual(overflow, 1, f"Content overflows main on {name} at {width}px")
+                    page.close()
+            finally:
+                browser.close()
 
     def test_build_preview_and_archive(self):
         call_command("seed_demo", verbosity=0)

@@ -128,6 +128,11 @@ class AssessmentTests(TestCase):
         admin.force_login(User.objects.create_superuser("+12025550183", "admin-test-only"))
         change = reverse("admin:assessments_test_change", args=[self.test.pk])
         self.assertEqual(admin.get(change).status_code, 200)
+        details = admin.get(reverse("admin:assessments_question_change", args=[self.first.pk]))
+        inline, = details.context["inline_admin_formsets"]
+        self.assertFalse(inline.has_add_permission)
+        self.assertFalse(inline.has_change_permission)
+        self.assertContains(details, self.first.choices.first().text)
         response = admin.post(change, {"title": "Изменено", "created_by": self.test.created_by_id})
         self.assertEqual(response.status_code, 403)
         self.test.refresh_from_db()

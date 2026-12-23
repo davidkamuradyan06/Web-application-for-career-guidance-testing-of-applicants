@@ -85,6 +85,10 @@ def test_result_certificate_and_teacher_scope(client, published, student):
     assert Award.objects.count() == 1
 
     details = reverse("result", args=[item.pk])
+    assert "no-store" in client.get(details)["Cache-Control"]
+    assert "no-store" in client.get(reverse("student"))["Cache-Control"]
+    client.force_login(User.objects.create_superuser("+12025550160"))
+    assert client.get(details).status_code == 403
     client.force_login(published.created_by)
     assert item in client.get(reverse("teacher")).context["results"]
     assert client.get(details).status_code == 200
@@ -153,6 +157,11 @@ def test_blank_or_unrelated_answer_and_skipped_question(client, published, stude
 def test_answer_model_checks_links(published, student):
     first, last = published.questions.all()
     attempt = Attempt.objects.create(student=student, test=published)
+    answer = Answer(attempt=attempt, question=first, choice=first.choices.first())
+    answer.full_clean()
+    with pytest.raises(ValidationError) as missing:
+        Answer().full_clean()
+    assert set(missing.value.message_dict) == {"attempt", "question", "choice"}
     answer = Answer(attempt=attempt, question=first, choice=last.choices.first())
     with pytest.raises(ValidationError) as error:
         answer.full_clean()
@@ -182,6 +191,28 @@ def test_demo_and_ordinary_catalogs_do_not_mix(client, published, student, setti
     assert demo_test not in page.context["tests"]
     assert client.post(reverse("start", args=[demo_test.pk])).status_code == 404
     assert not Attempt.objects.exists()
+
+
+@pytest.mark.parametrize("demo_owner, demo_author, complete", [
+    (True, False, True), (False, True, True), (False, False, False),
+])
+def test_history_rejects_cross_mode_or_unfinished_records(client, settings, student, demo_owner, demo_author, complete):
+    settings.DEBUG = True
+    student.is_demo = demo_owner
+    student.save()
+    author = User.objects.create_user("+12025550168", role=User.Role.TEACHER, is_demo=demo_author)
+    test = Assessment.objects.create(created_by=author, title="Некорректная история")
+    attempt = Attempt.objects.create(student=student, test=test, submitted_at=timezone.now() if complete else None)
+    item = Result.objects.create(attempt=attempt, scores={"tech": 1})
+    award = Award.objects.create(result=item, kind=Award.Kind.CERTIFICATE, recipient_name="Пример",
+                                 issued_at=timezone.now(), pdf=b"existing document")
+    client.force_login(student)
+    page = client.get(reverse("student"))
+    assert not page.context["results"] and not page.context["awards"]
+    assert client.get(reverse("result", args=[item.pk])).status_code == 404
+    assert client.post(reverse("retry_certificate", args=[item.pk])).status_code == 404
+    assert client.get(reverse("download", args=[award.serial])).status_code == 404
+    assert bytes(Award.objects.get().pdf) == b"existing document"
 
 
 def test_published_questions_are_locked_even_for_the_author(client, published):

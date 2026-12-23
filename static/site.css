@@ -80,6 +80,7 @@ dialog::backdrop {background:#10234670;backdrop-filter:blur(4px)}
 .steps article div {flex:1}
 .steps p {margin:0;font-size:15px;line-height:1.55}
 .panel {border-radius:22px;background:white;border:1px solid var(--border);padding:32px;box-shadow:0 7px 22px #294d7908}
+.catalog,.profile-head,.quiz,.result {overflow-wrap:anywhere}
 .catalog article {display:flex;flex-direction:column;padding:26px}
 .catalog .spread {margin-top:auto;padding-top:13px}
 .icon {display:grid;place-items:center;width:48px;height:48px;border-radius:14px;background:#e2f2ff;color:#007ecc;font-size:24px;margin-bottom:19px}
@@ -209,7 +210,7 @@ legend {font-size:23px;line-height:1.35;margin-bottom:19px}
   .line {gap:10px;font-size:14px}
   .line>i:first-child {display:none}
   .line small,.line span {font-size:12px}
-  .stats {width:100%;justify-content:space-between;gap:8px}
+  .stats {width:100%;justify-content:space-between;align-items:start;gap:8px;overflow-wrap:normal}
   .stats div {font-size:12px}
   .stats strong {font-size:25px}
   .certificate {padding:24px}
@@ -238,8 +239,12 @@ legend {font-size:23px;line-height:1.35;margin-bottom:19px}
   .quiz .btn {padding-inline:10px;font-size:14px}
 }
 @media(max-width:370px){
+  .landing h2 {font-size:24px}
   .top .brand {font-size:17px}
-  .top .btn {font-size:12px;padding-inline:9px}
+  .top .globe {width:28px;height:28px}
+  .top .actions .btn {font-size:12px;padding-inline:7px}
+  .top .actions {gap:2px}
+  .profile-head {padding:20px 15px}
   .large {padding-inline:10px;font-size:13px}
   .large i {display:none}
   .eyebrow {font-size:12px}

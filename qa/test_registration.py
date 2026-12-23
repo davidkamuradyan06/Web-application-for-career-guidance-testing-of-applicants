@@ -2,12 +2,69 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
-from django.core.exceptions import ImproperlyConfigured
+from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import PhoneChallenge, User
 from accounts.sms import get_sms_gateway
+
+
+def test_invalid_identifier_is_not_an_account():
+    for value in (None, 123, "не номер"):
+        with pytest.raises(User.DoesNotExist):
+            User.objects.get_by_natural_key(value)
+
+
+def test_challenge_requires_six_digits_and_configured_secret(settings):
+    challenge = PhoneChallenge(phone="+12025550164", purpose=PhoneChallenge.Purpose.REGISTER)
+    settings.SMS_CODE_SECRET = ""
+    for code in ("12345", "1234567", "12345а", "１２３４５６"):
+        with pytest.raises(ValidationError):
+            challenge.set_code(code)
+    with pytest.raises(ImproperlyConfigured):
+        challenge.set_code("123456")
+    assert not challenge.code_digest
+
+
+@pytest.mark.parametrize("flags", [
+    {"is_staff": False}, {"is_superuser": False}, {"is_active": False}, {"role": User.Role.STUDENT},
+])
+def test_superuser_requires_active_staff_administrator(flags):
+    with pytest.raises(ValueError):
+        User.objects.create_superuser("+12025550165", **flags)
+
+
+@pytest.mark.django_db
+def test_admin_permissions_and_demo_role_cannot_be_bypassed(client):
+    admin = User.objects.create_superuser("+12025550190")
+    client.force_login(admin)
+    assert client.get(reverse("dashboard")).url == reverse("admin:index")
+    for phone, demo, flags, field in (
+        ("+12025550191", True, {"role": User.Role.TEACHER}, "role"),
+        ("+12025550192", False, {"role": User.Role.STUDENT, "is_superuser": "on"}, "is_superuser"),
+    ):
+        user = User.objects.create_user(phone, phone_verified_at=timezone.now(), is_demo=demo)
+        page = client.post(reverse("admin:accounts_user_change", args=[user.pk]), {**flags, "is_active": "on"})
+        assert field in page.context["adminform"].form.errors
+        user.refresh_from_db()
+        assert user.role == User.Role.STUDENT and not user.is_superuser and not user.is_staff
+
+
+@pytest.mark.django_db
+def test_profile_form_cannot_modify_another_user_or_role(client):
+    user = User.objects.create_user("+12025550194", phone_verified_at=timezone.now())
+    other = User.objects.create_user("+12025550195", phone_verified_at=timezone.now())
+    client.force_login(user)
+    url = reverse("profile")
+    assert client.get(url).status_code == 200
+    data = {"first_name": "Имя", "last_name": "Фамилия", "user": other.pk, "role": User.Role.TEACHER}
+    assert client.post(url, data).url == reverse("dashboard")
+    page = client.post(url, {**data, "first_name": "   "})
+    assert "first_name" in page.context["form"].errors
+    user.refresh_from_db()
+    assert user.profile.first_name == "Имя" and user.role == User.Role.STUDENT
+    assert not hasattr(other, "profile")
 
 
 @pytest.fixture

@@ -1,3 +1,5 @@
+from io import StringIO
+
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
@@ -43,3 +45,20 @@ def test_demo_entry_from_home_starts_selected_test(client, settings):
     assert attempt.test == selected
     assert page.context["question"] == selected.questions.first()
     assert page.context["current"] == 1
+
+
+@pytest.mark.django_db
+def test_seed_preserves_changed_demo_with_history(settings):
+    settings.DEBUG = True
+    call_command("seed_demo", verbosity=0)
+    question = Assessment.objects.first().questions.first()
+    question.prompt = "Сохранённая редакция"
+    question.save()
+    serials = set(Award.objects.values_list("serial", flat=True))
+    warnings = StringIO()
+    call_command("seed_demo", verbosity=0, stderr=warnings)
+    assert "Оставлен без изменений" in warnings.getvalue()
+    question.refresh_from_db()
+    assert question.prompt == "Сохранённая редакция"
+    assert Assessment.objects.count() == Attempt.objects.count() == 3
+    assert set(Award.objects.values_list("serial", flat=True)) == serials

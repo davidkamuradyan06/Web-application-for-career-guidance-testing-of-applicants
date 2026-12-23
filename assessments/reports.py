@@ -4,6 +4,14 @@ from .models import Result
 from .services import DIRECTIONS, breakdown, leaders, usable_scores
 
 
+def student_results(student):
+    return Result.objects.filter(
+        attempt__student=student,
+        attempt__test__created_by__is_demo=student.is_demo,
+        attempt__submitted_at__isnull=False,
+    )
+
+
 def teacher_results(teacher):
     return Result.objects.filter(
         attempt__test__created_by=teacher,

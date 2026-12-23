@@ -70,7 +70,9 @@ def test_bank_validation_and_save_from_test(client, teacher, draft):
     assert teacher.bank_questions.count() == 1
     data = question_data("Другой текст")
     assert client.post(url, data).url == reverse("edit_test", args=[draft.pk])
-    assert teacher.bank_questions.get(prompt=data["prompt"]).choices.count() == 4
+    saved = teacher.bank_questions.get(prompt=data["prompt"])
+    assert str(saved) == data["prompt"]
+    assert saved.choices.count() == 4
     assert draft.questions.get().prompt == question.prompt
 
 
@@ -307,6 +309,46 @@ def test_old_draft_page_cannot_change_order_or_title_after_import(client, draft,
     draft.refresh_from_db()
     assert draft.title == "Тест"
     assert list(draft.questions.values_list("pk", flat=True)) == order
+
+
+def test_bank_edit_after_archive_preserves_original_and_points_to_archive(client, item):
+    original = item.prompt
+    edit = reverse("bank_edit", args=[item.pk])
+    status = reverse("bank_status", args=[item.pk])
+    stale = {**question_data("Новая редакция"), "key1": "people", "revision": item.revision}
+    assert post_current(client, status, item, {"action": "archive"}).status_code == 302
+    page = client.post(edit, stale)
+    assert page.status_code == 409
+    assert page.context["review_url"] == reverse("bank") + "?archive=1"
+    item.refresh_from_db()
+    assert item.is_archived and item.prompt == original
+    assert item.choices.first().weights == {"tech": 1}
+
+
+def test_archive_and_restore_repeated_or_from_stale_page(client, draft):
+    edit = reverse("edit_test", args=[draft.pk])
+    for action, archived in (("archive", True), ("restore", False)):
+        old = draft.revision
+        assert post_current(client, edit, draft, {"action": action}).status_code == 302
+        assert client.post(edit, {"action": "publish", "revision": old}).status_code == 409
+        assert post_current(client, edit, draft, {"action": action}).status_code == 302
+        draft.refresh_from_db()
+        assert draft.revision == old + 1
+        assert draft.is_archived is archived and not draft.is_published
+
+
+def test_blank_prompt_in_existing_data_blocks_publication_and_import(client, item, draft):
+    draft.questions.update(prompt="   ")
+    page = post_current(client, reverse("edit_test", args=[draft.pk]), draft,
+                        {"action": "publish", "title": draft.title})
+    assert "Укажите текст вопроса" in page.content.decode()
+    draft.refresh_from_db()
+    assert not draft.is_published
+    item.prompt = "   "
+    item.save()
+    page = client.post(reverse("bank"), {"title": "Новый", "questions": [item.selection_key]})
+    assert page.status_code == 409
+    assert Assessment.objects.count() == 1
 
 
 def test_publication_in_another_tab_allows_review_but_blocks_stale_edit(client, draft):
