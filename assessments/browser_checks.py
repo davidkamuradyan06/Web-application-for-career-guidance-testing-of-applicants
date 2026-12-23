@@ -11,7 +11,8 @@ from openpyxl import load_workbook
 from playwright.sync_api import expect, sync_playwright
 
 from accounts.models import User
-from .models import Test as Assessment
+from .builder import BANK_PAGE_SIZE
+from .models import BankQuestion, Test as Assessment
 
 
 @override_settings(DEBUG=True, SMS_BACKEND="console", SMS_CODE_SECRET="local-test")
@@ -125,6 +126,56 @@ class BrowserChecks(StaticLiveServerTestCase):
                         page.get_by_role("button", name="Восстановить").click()
                         page.select_option("[data-sort]", "oldest")
                         expect(page.locator(".test-tile").last).to_contain_text(title)
+            finally:
+                browser.close()
+
+    def test_select_across_bank_pages_and_filters(self):
+        call_command("seed_demo", verbosity=0)
+        teacher = User.objects.get(is_demo=True, role=User.Role.TEACHER)
+        source = teacher.bank_questions.order_by("pk").first()
+        for i in range(BANK_PAGE_SIZE):
+            question = BankQuestion.objects.create(created_by=teacher, prompt=f"Пример {i}", topic="Проверка")
+            for answer in source.choices.all():
+                question.choices.create(text=answer.text, weights=answer.weights, position=answer.position)
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel="msedge", headless=True)
+            try:
+                page = browser.new_page()
+                page.set_default_timeout(7000)
+                page.goto(self.live_server_url + "/login/")
+                page.locator('main form[action="/demo/teacher/"] button').click()
+                page.get_by_role("link", name="Банк вопросов").click()
+                for width in (320, 390, 1440):
+                    page.set_viewport_size({"width": width, "height": 844})
+                    page.goto(self.live_server_url + "/teacher/bank/")
+                    self.assert_fits(page)
+                    page.get_by_role("checkbox").first.check()
+                    page.get_by_role("button", name="Далее").click()
+                    expect(page.locator(".bank-pages")).to_contain_text("Страница 2")
+                    expect(page.locator("[data-count]")).to_have_text("1")
+                    expect(page.locator(".errorlist")).to_have_count(0)
+                    page.get_by_role("checkbox").last.check()
+                    page.fill("#id_title", f"Сборка {width}")
+                    page.get_by_role("searchbox").fill("ПРИМЕР")
+                    page.get_by_role("button", name="Найти").click()
+                    expect(page.locator(".bank-item")).to_have_count(BANK_PAGE_SIZE)
+                    expect(page.get_by_role("checkbox").first).to_be_checked()
+                    expect(page.locator("#id_title")).to_have_value(f"Сборка {width}")
+                    expect(page.locator("[data-count]")).to_have_text("2")
+                    page.get_by_role("checkbox").first.uncheck()
+                    expect(page.locator("[data-count]")).to_have_text("1")
+                    page.get_by_role("checkbox").last.check()
+                    page.get_by_role("searchbox").fill("")
+                    page.get_by_role("combobox").select_option("selected")
+                    page.get_by_role("button", name="Найти").click()
+                    expect(page.locator(".bank-item")).to_have_count(2)
+                    expect(page.locator('input[name="questions"]:checked')).to_have_count(2)
+                    self.assertGreaterEqual(page.get_by_role("combobox").bounding_box()["width"], 180)
+                    self.assert_fits(page)
+                    page.get_by_role("button", name="Создать черновик").click()
+                    expect(page.locator(".draft-rows li")).to_have_count(2)
+                    expect(page.locator(".draft-rows")).to_contain_text(source.prompt)
+                    expect(page.locator(".draft-rows")).to_contain_text("Пример 0")
             finally:
                 browser.close()
 

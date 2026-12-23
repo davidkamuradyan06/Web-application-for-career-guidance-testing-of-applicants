@@ -28,7 +28,7 @@ function setupLibrary(root) {
   }
 
   function showCount() {
-    const total = list.querySelectorAll('input[name="questions"]:checked').length;
+    const total = root.querySelectorAll('input[name="questions"]:is(:checked, [type=hidden])').length;
     count.textContent = total;
     jump.querySelector("span").textContent = total;
     jump.hidden = !total || root.querySelector("#selection").getBoundingClientRect().bottom > 0;

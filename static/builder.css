@@ -7,6 +7,8 @@
 .library-tools input[type=search] {flex:1;min-width:160px}
 .library-tools a {white-space:nowrap}
 .bank-tools {margin:24px 0}
+.bank-pages {justify-content:center;margin-top:22px;font-size:14px}
+.bank-total {font-size:14px;margin-bottom:12px}
 .bank-layout {display:grid;grid-template-columns:minmax(0,1fr) 336px;gap:24px;align-items:start}
 .bank-list {display:grid;gap:14px}
 .bank-item {padding:21px 25px;border-radius:18px}
@@ -61,4 +63,7 @@
   .builder .buttons {gap:10px}
   .bank-actions {gap:6px}
   .builder .buttons .btn {flex-grow:1}
+  .bank-tools select {flex:1 0 186px}
+  .builder .bank-tools .btn {flex-grow:0}
+  .bank-tools .btn i {display:none}
 }

@@ -9,6 +9,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import User
+from assessments.builder import BANK_PAGE_SIZE
 from assessments.models import Attempt, BankQuestion, Test as Assessment
 from assessments.services import DIRECTIONS, copy_question
 
@@ -323,6 +324,87 @@ def test_bank_edit_after_archive_preserves_original_and_points_to_archive(client
     item.refresh_from_db()
     assert item.is_archived and item.prompt == original
     assert item.choices.first().weights == {"tech": 1}
+
+
+def test_bank_pages_search_all_accessible_questions_and_preserve_selection(client, teacher, item, draft):
+    url = reverse("bank")
+    BankQuestion.objects.bulk_create([
+        BankQuestion(created_by=teacher, prompt=f"Свой {i}") for i in range(BANK_PAGE_SIZE - 1)
+    ])
+    assert not client.get(url).context["server_search"]
+    colleague = account(46)
+    client.force_login(colleague)
+    client.post(reverse("bank_create"), {**question_data("Участие в походе"), "is_shared": "on"})
+    shared = colleague.bank_questions.get()
+    private = BankQuestion.objects.create(created_by=colleague, prompt="Закрытый", topic=item.topic)
+    client.force_login(teacher)
+    page = client.get(url)
+    assert len(page.context["items"]) == BANK_PAGE_SIZE
+    assert page.context["page"].paginator.count == BANK_PAGE_SIZE + 1
+    assert item not in page.context["items"]
+    empty = client.post(url, {"browse": 2})
+    assert list(empty.context["items"]) == [item]
+    assert not empty.context["form"].errors
+    assert "Выберите хотя бы один вопрос" not in empty.content.decode()
+    data = {"questions": [shared.selection_key], "title": "Мой черновик"}
+    page = client.post(url, {**data, "browse": 2})
+    assert list(page.context["items"]) == [item]
+    assert page.context["other_pages"] == [shared.selection_key]
+    assert page.context["form"]["title"].value() == data["title"]
+    assert teacher.authored_tests.count() == 1
+    filtered = client.post(url, {**data, "browse": 1, "scope": "mine", "q": "  эКсПеДиЦиЯ  "})
+    assert list(filtered.context["items"]) == [item]
+    assert private.prompt not in filtered.content.decode()
+    assert list(client.get(url, {"scope": "shared", "q": "ПОХОДЕ"}).context["items"]) == [shared]
+    assert not client.get(url, {"q": "несуществующее"}).context["items"]
+    picked = client.post(url, {**data, "browse": 1, "scope": "selected"})
+    assert list(picked.context["items"]) == [shared]
+    assert not picked.context["other_pages"]
+    assert client.post(url, {"browse": 2, "questions": ["a"]}).status_code == 400
+    assert client.post(url, {"browse": 2, "questions": [private.selection_key]}).status_code == 409
+    data["questions"].append(item.selection_key)
+    add = reverse("add_from_bank", args=[draft.pk])
+    assert post_current(client, add, draft, {**data, "browse": 2}).status_code == 200
+    assert draft.questions.count() == 1
+    assert post_current(client, add, draft, {**data, "q": "Что интереснее"}).status_code == 302
+    assert list(draft.questions.values_list("prompt", flat=True)) == [item.prompt, shared.prompt]
+
+
+def test_bank_conflict_on_another_page_shows_current_options_and_keeps_valid_keys(client, teacher, item):
+    url = reverse("bank")
+    data = {"title": "Выбор", "questions": [item.selection_key], "q": "Новый"}
+    BankQuestion.objects.bulk_create([
+        BankQuestion(created_by=teacher, prompt=f"Пример {i}") for i in range(BANK_PAGE_SIZE)
+    ])
+    client.post(reverse("bank_create"), question_data("Новый"))
+    new = teacher.bank_questions.get(prompt="Новый")
+    data["questions"].append(new.selection_key)
+    edit = reverse("bank_edit", args=[item.pk])
+    post_current(client, edit, item, {**question_data("Исправлено"), "key1": "design"})
+    page = client.post(url, data)
+    assert page.status_code == 409
+    assert not teacher.authored_tests.exists()
+    assert page.context["selected"] == {new.selection_key}
+    assert page.context["page"].number == 2
+    assert page.context["other_pages"] == [new.selection_key]
+    updated = list(page.context["items"])[-1]
+    assert updated.changed and updated.prompt == "Исправлено"
+    assert updated.choices.all()[0].direction_label == "Творчество"
+    assert page.context["form"]["title"].value() == data["title"]
+    assert page.context["query"] == ""
+
+
+def test_bank_archive_paginates_only_own_archived_questions(client, teacher, item):
+    url = reverse("bank")
+    original = BankQuestion.objects.create(created_by=teacher, prompt="Архивный", is_archived=True)
+    BankQuestion.objects.bulk_create([
+        BankQuestion(created_by=teacher, prompt=f"Пример {i}", is_archived=True) for i in range(BANK_PAGE_SIZE)
+    ])
+    page = client.get(url, {"archive": "1", "browse": "2"})
+    assert list(page.context["items"]) == [original]
+    assert "Создать черновик" not in page.content.decode()
+    assert list(client.get(url, {"archive": "1", "q": "архив"}).context["items"]) == [original]
+    assert not client.get(url, {"q": "архив"}).context["items"]
 
 
 def test_archive_and_restore_repeated_or_from_stale_page(client, draft):

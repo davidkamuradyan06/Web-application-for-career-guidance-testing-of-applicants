@@ -154,6 +154,21 @@ def test_blank_or_unrelated_answer_and_skipped_question(client, published, stude
     assert not Award.objects.exists()
 
 
+def test_student_cannot_continue_or_change_another_students_attempt(client, published, student):
+    client.force_login(student)
+    first = client.post(reverse("start", args=[published.pk])).url
+    original = published.questions.first().choices.first()
+    last = client.post(first, {"choice": original.pk}).url
+    other = User.objects.create_user("+12025550170", phone_verified_at=timezone.now())
+    client.force_login(other)
+    for url, question in zip((first, last), published.questions.all(), strict=True):
+        assert client.get(url).status_code == 404
+        assert client.post(url, {"choice": question.choices.last().pk}).status_code == 404
+    assert Answer.objects.get().choice == original
+    assert Attempt.objects.get().submitted_at is None
+    assert not Result.objects.exists() and not Award.objects.exists()
+
+
 def test_answer_model_checks_links(published, student):
     first, last = published.questions.all()
     attempt = Attempt.objects.create(student=student, test=published)

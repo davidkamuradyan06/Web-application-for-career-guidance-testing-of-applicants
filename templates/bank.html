@@ -9,18 +9,31 @@
     <h1>{% if archived %}Архив вопросов{% else %}Банк вопросов{% endif %}</h1>
     {% if not archived %}<a class="btn primary" href="{% url 'bank_create' %}"><i class="bi bi-plus-lg"></i> Новый вопрос</a>{% endif %}
   </div>
+  {% if archived %}<form method="get" id="selection"><input type="hidden" name="archive" value="1"></form>{% endif %}
   <div class="library-tools buttons bank-tools">
-    <input type="search" data-search placeholder="Поиск по вопросу или теме" aria-label="Поиск по вопросу или теме">
+    <input type="search" {% if server_search %}name="q" form="selection" value="{{ query }}"{% else %}data-search{% endif %}
+           placeholder="Поиск по вопросу или теме" aria-label="Поиск по вопросу или теме">
     {% if not archived %}
-    <select data-scope aria-label="Доступ">
-      <option value="">Все доступные</option><option value="mine">Мои вопросы</option><option value="shared">Общие вопросы</option>
+    <select {% if server_search %}name="scope" form="selection"{% else %}data-scope{% endif %} aria-label="Показать вопросы">
+      <option value="">Все доступные</option>
+      <option value="mine" {% if scope == "mine" %}selected{% endif %}>Мои вопросы</option>
+      <option value="shared" {% if scope == "shared" %}selected{% endif %}>Общие вопросы</option>
+      {% if server_search %}<option value="selected" {% if scope == "selected" %}selected{% endif %}>Только выбранные</option>{% endif %}
     </select>
+    {% endif %}
+    {% if server_search %}
+      <button class="btn light" form="selection" name="browse" value="1" formnovalidate>
+        <i class="bi bi-search"></i> Найти
+      </button>
     {% endif %}
     {% if archived %}<a href="{% url 'bank' %}">К банку вопросов</a>
     {% elif not test %}<a href="?archive=1"><i class="bi bi-archive"></i> Архив</a>{% endif %}
   </div>
   <div {% if not archived %}class="bank-layout"{% endif %}>
     <div>
+      {% if server_search and page.paginator.count %}
+        <p class="bank-total">Вопросы {{ page.start_index }}–{{ page.end_index }} из {{ page.paginator.count }}</p>
+      {% endif %}
       <div class="bank-list" data-list>
       {% for item in items %}
         <article class="panel bank-item" data-title="{{ item.prompt }} {{ item.topic }}" data-scope-value="{% if item.created_by_id == user.pk %}mine {% endif %}{% if item.is_shared %}shared{% endif %}">
@@ -51,17 +64,30 @@
           </div>
         </article>
       {% empty %}
-        <p class="panel empty">{% if archived %}В архиве пока нет вопросов.{% else %}Создайте свой вопрос или сохраните его из готового теста.{% endif %}</p>
+        <p class="panel empty">{% if query or scope %}Ничего не найдено. Измените запрос или фильтр.{% elif archived %}В архиве пока нет вопросов.{% else %}Создайте свой вопрос или сохраните его из готового теста.{% endif %}</p>
       {% endfor %}
       </div>
       <p class="notice" hidden data-nothing>Ничего не найдено. Измените запрос или фильтр.</p>
+      {% if page.has_other_pages %}
+      <div class="buttons bank-pages">
+        {% if page.has_previous %}
+          <button class="btn light" form="selection" name="browse" value="{{ page.previous_page_number }}" formnovalidate>← Назад</button>
+        {% endif %}
+        <span>Страница {{ page.number }} из {{ page.paginator.num_pages }}</span>
+        {% if page.has_next %}
+          <button class="btn light" form="selection" name="browse" value="{{ page.next_page_number }}" formnovalidate>Далее →</button>
+        {% endif %}
+      </div>
+      {% endif %}
     </div>
     {% if not archived %}
-    <form method="post" class="panel selection" id="selection">{% csrf_token %}
+    <form method="post" action="{{ request.path }}" class="panel selection" id="selection">{% csrf_token %}
+      <input type="hidden" name="page" value="{{ page.number }}">
+      {% for key in other_pages %}<input type="hidden" name="questions" value="{{ key }}">{% endfor %}
       <h2>{% if test %}Добавить в тест{% else %}Собрать тест{% endif %}</h2>
       {% if test %}<strong>{{ test.title }}</strong><input type="hidden" name="revision" value="{{ test.revision }}">
       {% else %}<div class="field">{{ form.title.label_tag }}{{ form.title }}{{ form.title.errors }}</div>{% endif %}
-      <div class="spread"><span>Выбрано вопросов</span><b data-count aria-live="polite">0</b></div>
+      <div class="spread"><span>Выбрано вопросов</span><b data-count aria-live="polite">{{ selected|length }}</b></div>
       <button class="btn primary">{% if test %}Добавить в черновик{% else %}Создать черновик{% endif %}</button>
       <p>В тест попадут копии вопросов. Их можно менять независимо от банка.</p>
     </form>

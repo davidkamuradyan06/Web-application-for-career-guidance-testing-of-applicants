@@ -1,7 +1,9 @@
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
+from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Max, Q
+from django.db.models import Max, Q, TextField, Value
+from django.db.models.functions import Collate, Concat, Lower
 from django.http import Http404, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -12,6 +14,8 @@ from .forms import BankQuestionForm, TestForm
 from .models import BankQuestion, Question, Test
 from .revisions import conflict, current_revision, stale_draft
 from .services import DIRECTIONS, copy_question, question_error, renumber_questions, valid_weight
+
+BANK_PAGE_SIZE = 25
 
 
 def _available(user):
@@ -47,6 +51,48 @@ def _add_questions(target, sources):
     return added
 
 
+def _selected_sources(items, selected, browsing):
+    # Browsing only carries keys forward. Copying locks and checks the full set,
+    # including questions outside the current filter and page.
+    sources = items.filter(pk__in=_selected_ids(selected))
+    if browsing:
+        sources = sources.only("pk", "revision")
+    else:
+        sources = sources.select_for_update(of=("self",)).prefetch_related("choices")
+    sources = list(sources)
+    changed = {
+        q.pk for q in sources
+        if q.selection_key not in selected or (not browsing and question_error(q))
+    }
+    return sources, changed
+
+
+def _bank_page(request, items, selected, changed, stale):
+    params = request.POST if request.method == "POST" else request.GET
+    query = params.get("q", "").strip()
+    scope = params.get("scope", "")
+    number = params.get("browse", params.get("page"))
+    if stale:
+        # Open the newest conflict without changing the order on subsequent pages.
+        query, scope, number = "", "", 1
+        if changed:
+            number += items.filter(pk__gt=max(changed)).count() // BANK_PAGE_SIZE
+    if scope == "mine":
+        items = items.filter(created_by=request.user)
+    elif scope == "shared":
+        items = items.filter(is_shared=True)
+    elif scope == "selected":
+        items = items.filter(pk__in=_selected_ids(selected))
+    if query:
+        # The test cluster's C locale does not fold Cyrillic letters by default.
+        text = Concat("prompt", Value(" "), "topic", output_field=TextField())
+        items = items.alias(search_text=Lower(Collate(text, "und-x-icu"))).filter(
+            search_text__contains=query.lower()
+        )
+    page = Paginator(items.prefetch_related("choices"), BANK_PAGE_SIZE).get_page(number)
+    return page, query, scope
+
+
 @teacher_only
 @require_http_methods(["GET", "POST"])
 @transaction.atomic
@@ -59,28 +105,32 @@ def bank(request, pk=None):
     archived = not target and request.GET.get("archive") == "1"
     items = (request.user.bank_questions.filter(is_archived=True)
              if archived else _available(request.user))
-    items = items.order_by("-pk").prefetch_related("choices")
-    form = TestForm(request.POST if request.method == "POST" else None)
+    items = items.order_by("-pk")
+    browsing = "browse" in request.POST
+    if browsing:
+        form = TestForm(initial={"title": request.POST.get("title", "")})
+    else:
+        form = TestForm(request.POST if request.method == "POST" else None)
     selected = set(request.POST.getlist("questions"))
     stale = False
-    ids = set()
+    changed = set()
     if request.method == "POST":
         if archived:
             raise PermissionDenied
-        try:
-            ids = _selected_ids(selected)
-        except ValueError:
-            return HttpResponseBadRequest()
-        if not selected:
+        if not selected and not browsing:
             messages.error(request, "Выберите хотя бы один вопрос.")
-        else:
-            # Lock all selected originals before comparing revisions or creating a draft.
-            sources = list(items.select_for_update(of=("self",)).filter(pk__in=ids))
-            if {q.selection_key for q in sources} != selected or any(question_error(q) for q in sources):
+        elif selected:
+            try:
+                sources, changed = _selected_sources(items, selected, browsing)
+            except ValueError:
+                return HttpResponseBadRequest()
+            current = {q.selection_key for q in sources if q.pk not in changed}
+            if current != selected:
                 stale = True
+                selected = current
                 messages.error(request, "Вопрос изменился или недоступен. Ничего не добавлено. "
                                "Сверьте варианты и баллы, затем отметьте нужные вопросы заново.")
-            elif target or form.is_valid():
+            elif not browsing and (target or form.is_valid()):
                 if not target:
                     target = form.save(commit=False)
                     target.created_by = request.user
@@ -88,14 +138,18 @@ def bank(request, pk=None):
                 added = _add_questions(target, sources)
                 messages.success(request, f"Добавлено вопросов — {added}. Повторов пропущено — {len(sources) - added}.")
                 return redirect("edit_test", target.pk)
-    for item in items:
-        item.changed = stale and item.pk in ids and item.selection_key not in selected
+    page, query, scope = _bank_page(request, items, selected, changed, stale)
+    visible = page.object_list
+    for item in visible:
+        item.changed = item.pk in changed
         for choice in item.choices.all():
             choice.direction_label = (DIRECTIONS[next(iter(choice.weights))][0]
                                       if valid_weight(choice.weights) else "Проверьте баллы")
     return render(request, "bank.html", {
-        "items": items, "test": target, "archived": archived, "form": form,
-        "selected": selected,
+        "items": visible, "test": target, "archived": archived, "form": form,
+        "page": page, "query": query, "scope": scope, "selected": selected,
+        "server_search": page.has_other_pages() or bool(query or scope),
+        "other_pages": sorted(selected.difference(item.selection_key for item in visible)),
     }, status=409 if stale else 200)
 
 
