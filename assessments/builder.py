@@ -13,7 +13,7 @@ from .access import teacher_only
 from .forms import BankQuestionForm, TestForm
 from .models import BankQuestion, Question, Test
 from .revisions import conflict, current_revision, stale_draft
-from .services import DIRECTIONS, copy_question, question_error, renumber_questions, valid_weight
+from .services import DIRECTIONS, copy_question, plan_import, question_error, renumber_questions, valid_weight
 
 BANK_PAGE_SIZE = 25
 
@@ -36,19 +36,18 @@ def _selected_ids(keys):
     return ids
 
 
-def _add_questions(target, sources):
-    prompts = {text.strip().casefold() for text in target.questions.values_list("prompt", flat=True)}
-    last = target.questions.aggregate(last=Max("position"))["last"] or 0
-    added = 0
-    for source in sources:
-        key = source.prompt.strip().casefold()
-        if key not in prompts:
-            added += 1
-            copy_question(source, target, last + added)
-            prompts.add(key)
-    if added:
+def _save_selection(request, target, form, additions, skipped):
+    if not target:
+        target = form.save(commit=False)
+        target.created_by = request.user
+        target.save()
+    if additions:
+        last = target.questions.aggregate(last=Max("position"))["last"] or 0
+        for position, source in enumerate(additions, last + 1):
+            copy_question(source, target, position)
         target.mark_questions_changed()
-    return added
+    messages.success(request, f"Добавлено вопросов — {len(additions)}. Повторов пропущено — {skipped}.")
+    return redirect("edit_test", target.pk)
 
 
 def _selected_sources(items, selected, browsing):
@@ -67,16 +66,16 @@ def _selected_sources(items, selected, browsing):
     return sources, changed
 
 
-def _bank_page(request, items, selected, changed, stale):
+def _bank_page(request, items, selected, conflicts, blocked):
     params = request.POST if request.method == "POST" else request.GET
     query = params.get("q", "").strip()
     scope = params.get("scope", "")
     number = params.get("browse", params.get("page"))
-    if stale:
+    if blocked:
         # Open the newest conflict without changing the order on subsequent pages.
         query, scope, number = "", "", 1
-        if changed:
-            number += items.filter(pk__gt=max(changed)).count() // BANK_PAGE_SIZE
+        if conflicts:
+            number += items.filter(pk__gt=max(conflicts)).count() // BANK_PAGE_SIZE
     if scope == "mine":
         items = items.filter(created_by=request.user)
     elif scope == "shared":
@@ -112,8 +111,9 @@ def bank(request, pk=None):
     else:
         form = TestForm(request.POST if request.method == "POST" else None)
     selected = set(request.POST.getlist("questions"))
-    stale = False
+    blocked = False
     changed = set()
+    duplicates = set()
     if request.method == "POST":
         if archived:
             raise PermissionDenied
@@ -126,22 +126,22 @@ def bank(request, pk=None):
                 return HttpResponseBadRequest()
             current = {q.selection_key for q in sources if q.pk not in changed}
             if current != selected:
-                stale = True
+                blocked = True
                 selected = current
                 messages.error(request, "Вопрос изменился или недоступен. Ничего не добавлено. "
                                "Сверьте варианты и баллы, затем отметьте нужные вопросы заново.")
             elif not browsing and (target or form.is_valid()):
-                if not target:
-                    target = form.save(commit=False)
-                    target.created_by = request.user
-                    target.save()
-                added = _add_questions(target, sources)
-                messages.success(request, f"Добавлено вопросов — {added}. Повторов пропущено — {len(sources) - added}.")
-                return redirect("edit_test", target.pk)
-    page, query, scope = _bank_page(request, items, selected, changed, stale)
+                additions, duplicates = plan_import(target, sources)
+                if not duplicates:
+                    return _save_selection(request, target, form, additions, len(sources) - len(additions))
+                blocked = True
+                messages.error(request, "При одинаковой формулировке различаются варианты ответов или баллы. "
+                               "Ничего не добавлено. Сверьте отмеченные вопросы и оставьте одну версию.")
+    page, query, scope = _bank_page(request, items, selected, changed | duplicates, blocked)
     visible = page.object_list
     for item in visible:
         item.changed = item.pk in changed
+        item.duplicate = item.pk in duplicates
         for choice in item.choices.all():
             choice.direction_label = (DIRECTIONS[next(iter(choice.weights))][0]
                                       if valid_weight(choice.weights) else "Проверьте баллы")
@@ -150,7 +150,7 @@ def bank(request, pk=None):
         "page": page, "query": query, "scope": scope, "selected": selected,
         "server_search": page.has_other_pages() or bool(query or scope),
         "other_pages": sorted(selected.difference(item.selection_key for item in visible)),
-    }, status=409 if stale else 200)
+    }, status=409 if blocked else 200)
 
 
 @teacher_only

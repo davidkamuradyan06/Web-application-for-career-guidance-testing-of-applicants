@@ -5,9 +5,22 @@
   <a class="back" href="{% url 'student' %}"><i class="bi bi-arrow-left"></i> В кабинет</a>
   <div class="panel quiz">
     <h1>{{ test.title }}</h1><p>{{ test.description }}</p>
+    {% if state_error %}
+    <div class="alert alert-warning" role="alert">
+      Статус попытки и результат не совпадают. Ответы не изменены. Обратись к преподавателю.
+    </div>
+    {% else %}
     <div class="spread"><b>Вопрос {{ current }} из {{ total }}</b><b>{% widthratio current total 100 %}%</b></div>
     <progress value="{{ current }}" max="{{ total }}"></progress>
     <form method="post">{% csrf_token %}
+      <input type="hidden" name="seen_choice" value="{{ selected|default_if_none:'' }}">
+      {% if conflicting_choice %}
+      <div class="alert alert-warning" role="alert">
+        <strong>Ответ изменился в другой вкладке.</strong>
+        Здесь ты выбрал «{{ conflicting_choice }}». Ниже отмечен сохранённый ответ.
+        Проверь его и при необходимости выбери другой вариант.
+      </div>
+      {% endif %}
       <fieldset>
       <legend>{{ question.prompt }}</legend>
       {% for choice in question.choices.all %}
@@ -20,6 +33,7 @@
         <button class="btn primary">{% if current == total %}Завершить тест{% else %}Далее{% endif %} <i class="bi bi-arrow-right"></i></button>
       </div>
     </form>
+    {% endif %}
   </div>
 </section>
 {% endblock %}

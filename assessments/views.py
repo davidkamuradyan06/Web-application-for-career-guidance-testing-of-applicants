@@ -21,7 +21,8 @@ from .models import Answer, Attempt, Question, Test
 from .reports import filtered_results, leading_directions, student_results, summarize, teacher_results
 from .revisions import conflict, current_revision, stale_draft
 from .services import (
-    breakdown, copy_question, finish, leaders, publication_error, renumber_questions, start_or_resume,
+    InconsistentAttempt, breakdown, copy_question, finish, leaders, publication_error,
+    renumber_questions, start_or_resume,
 )
 
 
@@ -58,43 +59,52 @@ def start(request, pk):
 
 
 @student_only
+@never_cache
 @transaction.atomic
 def take(request, pk, position):
     attempts = Attempt.objects.filter(student=request.user, test__created_by__is_demo=request.user.is_demo)
     if request.method == "POST":
         attempts = attempts.select_for_update(of=("self",))
+    else:
+        attempts = attempts.select_related("result")
     attempt = get_object_or_404(attempts, pk=pk)
-    if attempt.submitted_at:
-        return redirect("result", attempt.result.pk)
+    # On POST read the result only after acquiring the lock on the attempt.
+    saved = getattr(attempt, "result", None)
+    if bool(attempt.submitted_at) != bool(saved):
+        return render(request, "take.html", {"test": attempt.test, "state_error": True}, status=409)
+    if saved:
+        return redirect("result", saved.pk)
     positions = list(attempt.test.questions.values_list("position", flat=True))
     question = get_object_or_404(Question, test=attempt.test, position=position)
     index = positions.index(position)
     answer = attempt.answers.filter(question=question).first()
-    error = ""
+    context = {"test": attempt.test, "question": question, "current": index + 1,
+               "total": len(positions), "selected": answer.choice_id if answer else None}
     if request.method == "POST":
         choice_id = request.POST.get("choice")
         choice = next((item for item in question.choices.all() if str(item.pk) == choice_id), None)
-        if choice:
+        if choice and (not answer or choice.pk != answer.choice_id):
+            if answer and request.POST.get("seen_choice") != str(answer.choice_id):
+                return render(request, "take.html", {**context, "conflicting_choice": choice.text}, status=409)
             Answer.objects.update_or_create(attempt=attempt, question=question, defaults={"choice": choice})
         if "previous" in request.POST and index:
             return redirect("take", pk, positions[index - 1])
         if not choice:
-            error = "Выбери один из вариантов ответа."
+            context["error"] = "Выбери один из вариантов ответа."
         elif index + 1 < len(positions):
             return redirect("take", pk, positions[index + 1])
         else:
             missing = attempt.test.questions.exclude(pk__in=attempt.answers.values("question_id")).first()
             if missing:
                 return redirect("take", pk, missing.position)
-            if publication_error(attempt.test):
+            try:
+                item = finish(attempt)
+            except InconsistentAttempt:
                 messages.error(request, "Проверьте тест с преподавателем. Ответы сохранены.")
                 return redirect("student")
-            item = finish(attempt)
             transaction.on_commit(lambda: try_issue_certificate(item), robust=True)
             return redirect("result", item.pk)
-    return render(request, "take.html", {"test": attempt.test, "question": question, "current": index + 1,
-                                        "total": len(positions), "selected": answer.choice_id if answer else None,
-                                        "error": error})
+    return render(request, "take.html", context)
 
 
 @login_required

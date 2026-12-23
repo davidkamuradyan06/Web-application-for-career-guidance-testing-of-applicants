@@ -160,6 +160,28 @@ def test_order_preview_and_removal_are_scoped_to_draft(client, item, draft):
     assert item.choices.count() == 4
 
 
+@pytest.mark.parametrize("existing", [True, False])
+@pytest.mark.parametrize("change", [{"key1": "people"}, {"text2": "Другой ответ"}])
+def test_conflicting_bank_duplicates_cancel_entire_import(client, teacher, item, draft, existing, change):
+    data = {**question_data("ЧТО интереснее?"), **change}
+    assert client.post(reverse("bank_create"), data).status_code == 302
+    conflict = teacher.bank_questions.get(prompt=data["prompt"])
+    assert client.post(reverse("bank_create"), question_data("Ещё один вопрос")).status_code == 302
+    extra = teacher.bank_questions.get(prompt="Ещё один вопрос")
+    payload = {"questions": [extra.selection_key, conflict.selection_key], "title": "Сборка"}
+    if existing:
+        page = post_current(client, reverse("add_from_bank", args=[draft.pk]), draft, payload)
+    else:
+        payload["questions"].append(item.selection_key)
+        page = client.post(reverse("bank"), payload)
+    assert page.status_code == 409
+    assert "одинаков" in page.content.decode().lower()
+    assert page.context["selected"] == set(payload["questions"])
+    assert Assessment.objects.count() == 1
+    assert draft.questions.get().choices.first().weights == {"tech": 1}
+    assert Assessment.objects.get().revision == draft.revision
+
+
 def test_access_for_student_and_another_teacher(client, item, draft):
     q = draft.questions.get()
     urls = [
@@ -176,6 +198,18 @@ def test_access_for_student_and_another_teacher(client, item, draft):
             for name, args in [("bank", []), ("bank_create", []), ("bank_status", [item.pk])]:
                 assert client.post(reverse(name, args=args)).status_code == 403
     assert draft.questions.count() == 1
+
+
+def test_equivalent_questions_are_copied_once_without_changing_existing_draft(client, teacher, item):
+    client.post(reverse("bank_create"), question_data(item.prompt.upper()))
+    data = {"title": "Без повторов", "questions": [q.selection_key for q in teacher.bank_questions.all()]}
+    assert client.post(reverse("bank"), data).status_code == 302
+    draft = teacher.authored_tests.get()
+    revision = draft.revision
+    assert post_current(client, reverse("add_from_bank", args=[draft.pk]), draft, data).status_code == 302
+    draft.refresh_from_db()
+    assert draft.revision == revision
+    assert draft.questions.get().choices.count() == 4
 
 
 def test_archive_stops_new_starts_keeps_history_and_restores_hidden(client, teacher, draft, item):

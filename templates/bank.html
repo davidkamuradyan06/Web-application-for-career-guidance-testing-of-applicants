@@ -39,6 +39,9 @@
         <article class="panel bank-item" data-title="{{ item.prompt }} {{ item.topic }}" data-scope-value="{% if item.created_by_id == user.pk %}mine {% endif %}{% if item.is_shared %}shared{% endif %}">
           <div class="bank-meta">
             {% if item.changed %}<b class="text-danger">Изменён. Сверьте ответы.</b>{% endif %}
+            {% if item.duplicate %}
+              <b class="text-danger">Сверьте с вопросом {% if test %}в черновике или {% endif %}в выбранном наборе.</b>
+            {% endif %}
             {% if item.topic %}<span>{{ item.topic }}</span>{% endif %}
             {% if item.is_shared %}Общий{% if item.created_by_id == user.pk %} · Мой{% endif %}{% else %}Личный{% endif %}
           </div>
@@ -47,7 +50,7 @@
             {{ item.prompt }}
           </label>
           <div class="bank-actions">
-            <details {% if item.changed %}open{% endif %}>
+            <details {% if item.changed or item.duplicate %}open{% endif %}>
               <summary>Варианты ответов</summary>
               <ol>{% for option in item.choices.all %}<li>{{ option.text }} <small>· {{ option.direction_label }}</small></li>{% endfor %}</ol>
             </details>

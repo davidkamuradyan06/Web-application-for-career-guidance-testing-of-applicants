@@ -1,3 +1,5 @@
+from collections import defaultdict
+
 from django.db import transaction
 from django.db.models import F
 from django.http import Http404
@@ -29,6 +31,33 @@ def copy_question(source, test, position):
         for option in source.choices.all()
     ])
     return question
+
+
+def plan_import(target, sources):
+    """Compare same-worded questions before writing any part of the selection."""
+    def key(question):
+        return question.prompt.strip().casefold()
+
+    def options(question):
+        return [(c.position, c.text, c.weights) for c in question.choices.all()]
+
+    selected = defaultdict(list)
+    existing = defaultdict(list)
+    for source in sources:
+        selected[key(source)].append(source)
+    if target:
+        for question in target.questions.prefetch_related("choices"):
+            existing[key(question)].append(question)
+
+    additions = []
+    conflicts = set()
+    for prompt, group in selected.items():
+        reference = options(group[0])
+        if any(options(q) != reference for q in group[1:] + existing[prompt]):
+            conflicts.update(q.pk for q in group)
+        elif not existing[prompt]:
+            additions.append(group[0])
+    return additions, conflicts
 
 
 def renumber_questions(test, order=None):
@@ -102,8 +131,27 @@ def calculate_scores(weights):
     return scores
 
 
+class InconsistentAttempt(ValueError):
+    """The saved answers cannot be graded against this test."""
+
+
+def _answer_weights(attempt):
+    # A foreign key alone cannot guarantee that a choice belongs to this question.
+    selected = dict(attempt.answers.values_list("question_id", "choice_id"))
+    questions = list(attempt.test.questions.prefetch_related("choices"))
+    if not questions or len(questions) != len(selected):
+        raise InconsistentAttempt("Набор ответов не соответствует тесту.")
+    for question in questions:
+        choice_id = selected.get(question.pk)
+        choice = next((c for c in question.choices.all() if c.pk == choice_id), None)
+        if not choice or question_error(question):
+            raise InconsistentAttempt("Не удалось сверить ответ с вопросом.")
+        yield choice.weights
+
+
+@transaction.atomic
 def finish(attempt, submitted_at=None):
-    scores = calculate_scores(attempt.answers.values_list("choice__weights", flat=True))
+    scores = calculate_scores(_answer_weights(attempt))
     attempt.submitted_at = submitted_at or timezone.now()
     attempt.save(update_fields=["submitted_at"])
     return Result.objects.create(attempt=attempt, scores=scores, calculated_at=attempt.submitted_at)

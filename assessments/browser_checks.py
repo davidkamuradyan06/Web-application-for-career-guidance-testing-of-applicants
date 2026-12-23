@@ -20,6 +20,74 @@ class BrowserChecks(StaticLiveServerTestCase):
     def assert_fits(self, page):
         self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), page.url)
 
+    def test_student_reviews_stale_answer_and_can_change_it(self):
+        call_command("seed_demo", verbosity=0)
+        exam = Assessment.objects.order_by("pk").first()
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel="msedge", headless=True)
+            try:
+                context = browser.new_context()
+                context.set_default_timeout(7000)
+                first, second = context.new_page(), context.new_page()
+                first.goto(self.live_server_url + "/login/")
+                first.locator('main form[action="/demo/student/"] button').click()
+                first.locator(f'form[action="/tests/{exam.pk}/start/"] button').click()
+                second.goto(first.url)
+                first.locator(".choice").first.click()
+                first.get_by_role("button", name="Далее").click()
+                expect(first.locator(".quiz b").first).to_contain_text("Вопрос 2")
+                proposed = second.locator(".choice").nth(1)
+                text = proposed.inner_text().strip()
+                proposed.click()
+                second.get_by_role("button", name="Далее").click()
+                expect(second.get_by_role("alert")).to_contain_text(text)
+                expect(second.get_by_role("radio").first).to_be_checked()
+                for width in (1440, 390):
+                    second.set_viewport_size({"width": width, "height": 844})
+                    self.assert_fits(second)
+                proposed.click()
+                second.get_by_role("button", name="Далее").click()
+                second.get_by_role("button", name="Назад").click()
+                expect(second.get_by_role("radio").nth(1)).to_be_checked()
+            finally:
+                browser.close()
+
+    def test_teacher_resolves_ambiguous_questions_before_copy(self):
+        call_command("seed_demo", verbosity=0)
+        original = BankQuestion.objects.order_by("-pk").first()
+        duplicate = BankQuestion.objects.create(created_by=original.created_by, prompt=original.prompt)
+        for option in original.choices.all():
+            duplicate.choices.create(position=option.position, text=option.text,
+                                     weights={"people": 1} if option.position == 1 else option.weights)
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel="msedge", headless=True)
+            try:
+                page = browser.new_page()
+                page.set_default_timeout(7000)
+                page.goto(self.live_server_url + "/login/")
+                page.locator('main form[action="/demo/teacher/"] button').click()
+                page.get_by_role("link", name="Банк вопросов").click()
+                page.fill("#id_title", "Сверка вариантов")
+                boxes = page.get_by_role("checkbox")
+                boxes.first.check()
+                boxes.nth(1).check()
+                create = page.get_by_role("button", name="Создать черновик")
+                create.click()
+                expect(page.get_by_role("status")).to_contain_text("одинаковой формулировке")
+                expect(page.locator("details[open]")).to_have_count(2)
+                expect(page.locator("#id_title")).to_have_value("Сверка вариантов")
+                expect(page.locator("[data-count]")).to_have_text("2")
+                for width in (1440, 390):
+                    page.set_viewport_size({"width": width, "height": 844})
+                    self.assert_fits(page)
+                boxes.nth(1).uncheck()
+                create.click()
+                expect(page.locator(".draft-rows li")).to_have_count(1)
+                page.locator(".draft-rows").get_by_role("link", name="Изменить").click()
+                expect(page.locator("#id_key1")).to_have_value("people")
+            finally:
+                browser.close()
+
     def test_pages_reflow_with_long_content(self):
         call_command("seed_demo", verbosity=0)
         exam = Assessment.objects.order_by("pk").first()

@@ -189,6 +189,60 @@ def test_answer_model_checks_links(published, student):
     assert "question" in error.value.message_dict
 
 
+def test_newer_student_answer_survives_stale_tab_and_can_be_revised(client, student, published):
+    client.force_login(student)
+    url = client.post(reverse("start", args=[published.pk])).url
+    first, second, third, _ = published.questions.first().choices.all()
+    assert client.post(url, {"choice": first.pk, "seen_choice": ""}).status_code == 302
+    # A second tab was opened before the first answer, or shows an even older value.
+    for seen in ("", str(third.pk)):
+        page = client.post(url, {"choice": second.pk, "seen_choice": seen})
+        assert page.status_code == 409
+        assert page.context["selected"] == first.pk
+        assert Answer.objects.get().choice == first
+    assert client.post(url, {"choice": first.pk, "seen_choice": ""}).status_code == 302
+    assert client.post(url, {"choice": second.pk, "seen_choice": first.pk}).status_code == 302
+    assert Answer.objects.get().choice == second
+
+
+@pytest.mark.parametrize("damage", ["wrong_choice", "extra_answer"])
+def test_inconsistent_answers_do_not_produce_scores(client, student, published, damage):
+    client.force_login(student)
+    first, last = published.questions.all()
+    start = client.post(reverse("start", args=[published.pk]))
+    step = client.post(start.url, {"choice": first.choices.first().pk})
+    attempt = Attempt.objects.get()
+    # Simulate records imported outside the form. The teacher's test itself is valid.
+    if damage == "wrong_choice":
+        attempt.answers.update(choice=last.choices.first())
+    else:
+        other = Assessment.objects.create(title="Другой тест", created_by=published.created_by)
+        question = other.questions.create(position=1, prompt="Другой вопрос")
+        choice = question.choices.create(position=1, text="Вариант", weights={"design": 1})
+        attempt.answers.create(question=question, choice=choice)
+    page = client.post(step.url, {"choice": last.choices.last().pk}, follow=True)
+    assert not Result.objects.exists() and not Award.objects.exists()
+    assert "Ответы сохранены" in page.content.decode()
+    attempt.refresh_from_db()
+    assert attempt.submitted_at is None
+    assert attempt.answers.get(question=last).choice == last.choices.last()
+
+
+@pytest.mark.parametrize("submitted", [True, False])
+def test_inconsistent_completion_state_is_read_only(client, student, published, submitted):
+    client.force_login(student)
+    attempt = Attempt.objects.create(student=student, test=published, submitted_at=timezone.now() if submitted else None)
+    if not submitted:
+        Result.objects.create(attempt=attempt, scores={"science": 2})
+    first = published.questions.first()
+    url = reverse("take", args=[attempt.pk, first.position])
+    for response in (client.get(url), client.post(url, {"choice": first.choices.first().pk})):
+        assert response.status_code == 409
+        assert "преподавател" in response.content.decode()
+    assert not attempt.answers.exists() and not Award.objects.exists()
+    assert Result.objects.count() == (0 if submitted else 1)
+
+
 def test_demo_and_ordinary_catalogs_do_not_mix(client, published, student, settings):
     settings.DEBUG = True
     demo = User.objects.create_user(
